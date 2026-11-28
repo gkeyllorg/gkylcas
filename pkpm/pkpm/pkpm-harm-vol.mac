@@ -159,14 +159,15 @@ calcPKPMHarmVol(fh, funcNm, cdim) := block(
   ),
   printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%~%"),
   writePKPMHarmVolBlocks(fh, funcNm, cdim, shapes),
-  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *mat, const double *f,
-  double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *vmap, const double *mat,
+  const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]:   Cell-center coordinates (computational). ~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational). ~%"),
+  printf(fh, "  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). ~%"),
   printf(fh, "  // mat:       Matrices of the stored operator of the configuration cell (pkpm_harm_mat_~ax_ser_p1). ~%", cdim),
   printf(fh, "  // f:         Input Jacobian-weighted distributions J [F, G, M0_perp, N_perp]. ~%"),
   printf(fh, "  // out:       Incremented output. ~%"),
-  printf(fh, "  const double wvpar = w[~a], dvpar = dxv[~a]; ~%", cdim, cdim),
+  printf(fh, "  const double wvpar = ~a*vmap[0], dvpar = ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(6))),
   printf(fh, " ~%"),
 
 

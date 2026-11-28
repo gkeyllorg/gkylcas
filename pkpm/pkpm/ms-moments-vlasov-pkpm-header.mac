@@ -27,8 +27,8 @@ minCdim      : [minCdim_Ser]$
 maxCdim      : [maxCdim_Ser]$
 
 printPKPMPrototype(deco, ci, bStr, pi) := block([si],
-  printf(fh, "~avoid mom_pkpm_~ax1v_~a_p~a(const double *w, const double *dxv, const int *idx, double mass, const double *f, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid mom_pkpm_diag_~ax1v_~a_p~a(const double *w, const double *dxv, const int *idx, double mass, const double *f, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
+  printf(fh, "~avoid mom_pkpm_~ax1v_~a_p~a(const double *w, const double *dxv, const int *idx, const double *vmap, double mass, const double *f, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
+  printf(fh, "~avoid mom_pkpm_diag_~ax1v_~a_p~a(const double *w, const double *dxv, const int *idx, const double *vmap, double mass, const double *f, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
   printf(fh, "~%")  
 )$
 

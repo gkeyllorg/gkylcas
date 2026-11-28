@@ -11,18 +11,29 @@
      N_perp:  4 nu vtsq M0_perp - 3 nu N_perp.
    The node values nu, nu u and nu vtsq are inputs.
 
-   In a cell of centre wc and width dv, with eta in [-1, 1] and after two integrations by parts
-   of the diffusion term, the weak form for mode j is
-     (2/dv) { [a h]^ psi_j |_faces - int a h psi_j' }
-       + nu vtsq (2/dv)^2 { [psi_j h' - psi_j' h]_faces + int psi_j'' h },   a = nu w - nu u.
+   The velocity grid is the image of a uniform computational grid under a continuous map that
+   is linear in each cell (the C^0 map of gkyl_vlasov_velocity_map): a cell has the physical
+   centre wc and width dw of its map, and the stored blocks are H = J h with the Jacobian
+   J = dw/dxv, a constant of the cell (dxv is the computational width).
+
+   In a cell, with eta in [-1, 1] and after two integrations by parts of the diffusion term, the
+   weak form for mode j of H is
+     J (2/dw) { [a h]^ psi_j |_faces - int a h psi_j' }
+       + J nu vtsq (2/dw)^2 { [(dw/2) psi_j d_w h - psi_j' h]_faces + int psi_j'' h },
+   with a = nu w - nu u. The integrals are linear in h and local to the cell, so they act on H
+   as it is stored; the face terms need h = H/J of each of the two cells sharing the face.
    - Interior faces: [a h]^ is upwinded (the drag carries h towards w = u, so the upwind cell is
-     the one above the face where a >= 0), and h, h' are the value and slope at the face of the
-     polynomial recovered from the two cells sharing it.
-   - Ends of the grid: no drag flux and h' = 0; h is the cell's own value.
+     the one above the face where a >= 0), and h, d_w h are the value and slope at the face of
+     the polynomial recovered from the two cells sharing it, on the physical cells (the shared
+     calcRecov2CellGenNonuniform; a recovery in the computational coordinate conserves but does
+     not converge on unequal cells).
+   - Ends of the grid: no drag flux and d_w h = 0; h is the cell's own value.
    The kernels are those of gkyl_hyper_dg: a volume kernel (which also holds the int psi_j'' h
    term and the couplings), a surface kernel for a cell with both neighbours, and a boundary
    surface kernel for the cells at the two ends of the grid. */
 load(stringproc)$
+load("core/modal-basis.mac")$
+load("core/recovery.mac")$
 load("pkpm/pkpm/lbo-pkpm-blocks.mac")$
 fpprec : 24$
 
@@ -55,19 +66,67 @@ pkpmLBONodalCoefs(expr, syms) := block(
   return(makelist(coeff(ex, s), s, syms))
 )$
 
-/* Value and slope at the shared face (xi = 0) of the degree 5 polynomial with the three modes
-   of the left cell (xi in [-2, 0]) and of the right cell (xi in [0, 2]). Returns [r0, r1] as
-   expressions in hl[1..3] and hr[1..3]. */
+/* The polynomial recovered from the three modes of the cell below a face (physical width dlo)
+   and of the cell above it (width dup), at the face: the weights of the six modes
+   [3 below, 3 above] in its value and in its slope in w. With tf = dlo/(dlo + dup) and
+   uf = dup/(dlo + dup), the value weights are polynomials in (tf, uf); the slope weights are
+   polynomials in (tf, uf) over the width of the mode's own cell. Returns [val_c, slope_c], the
+   two lists of polynomials. */
 pkpmLBONodalRecovery() := block(
-  [cs, r, eqs, sol, j, bas],
+  [rec_e, syms, val_e, slope_e, val_c, slope_c, toFrac, k],
+  syms : append(makelist(recLo[k], k, 1, 3), makelist(recUp[k], k, 1, 3)),
+  rec_e : calcRecov2CellGenNonuniform("Ser", recX, [recX], 2, [dlo], [dup],
+    dg(makelist(recLo[k], k, 1, 3)), dg(makelist(recUp[k], k, 1, 3))),
+  val_e : expand(subst(recX = 0, rec_e)),
+  slope_e : expand(subst(recX = 0, diff(rec_e, recX))),
+  /* widths as fractions of their sum recS; tf + uf = 1 */
+  toFrac(ex) := factor(ratsimp(subst([dlo = tf*recS, dup = uf*recS], ex)*(tf + uf)^5)),
+  val_c : makelist(toFrac(coeff(val_e, syms[k])), k, 1, 6),
+  slope_c : makelist(toFrac(coeff(slope_e, syms[k])*(if k <= 3 then dlo else dup)), k, 1, 6),
+  return([val_c, slope_c])
+)$
+
+/* A C expression for a polynomial in the width fractions (tf, uf), with their powers as the
+   temporaries tf2, tf3, uf2, uf3. */
+pkpmLBONodalFracString(ex) := block(
+  [str],
+  str : string(float(rootscontract(ex))),
+  if ssearch("recS", str) # false then error("pkpmLBONodalFracString: not a polynomial in the fractions"),
+  str : ssubst("tf2", "tf^2", str), str : ssubst("tf3", "tf^3", str),
+  str : ssubst("uf2", "uf^2", str), str : ssubst("uf3", "uf^3", str),
+  if ssearch("^", str) # false then error("pkpmLBONodalFracString: unexpected power"),
+  return(str)
+)$
+
+/* The recovery weights as a function of the kernels header: rv[6] of the value and rs[6] of the
+   slope in w at the face, for the stored modes [3 below, 3 above] (each divided by the Jacobian
+   of its cell). */
+pkpmLBONodalRecoveryFunc(fh, funcNm) := block(
+  [val_c, slope_c, k],
+  [val_c, slope_c] : pkpmLBONodalRecovery(),
+  printf(fh, "// Weights of the stored modes [3 of the cell below, 3 of the cell above] in the value (rv) and in ~%"),
+  printf(fh, "// the slope in w (rs), at the face the two cells share, of the polynomial recovered from the ~%"),
+  printf(fh, "// distributions of the two cells (the stored modes over the Jacobian of their cell). dw_lo and ~%"),
+  printf(fh, "// dw_up are the physical widths of the cells, jlo_inv and jup_inv one over their Jacobians. ~%"),
+  printf(fh, "GKYL_CU_DH static inline void ~%~a(double dw_lo, double dw_up, double jlo_inv, double jup_inv, double *rv, double *rs) ~%{ ~%", funcNm),
+  printf(fh, "  const double rsum = 1.0/(dw_lo + dw_up); ~%"),
+  printf(fh, "  const double tf = dw_lo*rsum, uf = dw_up*rsum; ~%"),
+  printf(fh, "  const double tf2 = tf*tf, uf2 = uf*uf; ~%"),
+  printf(fh, "  const double tf3 = tf2*tf, uf3 = uf2*uf; ~%"),
+  printf(fh, "  const double slo = jlo_inv/dw_lo, sup = jup_inv/dw_up; ~%"),
+  for k : 1 thru 6 do
+    printf(fh, "  rv[~a] = ~a*(~a); ~%", k-1, if k <= 3 then "jlo_inv" else "jup_inv", pkpmLBONodalFracString(val_c[k])),
+  for k : 1 thru 6 do
+    printf(fh, "  rs[~a] = ~a*(~a); ~%", k-1, if k <= 3 then "slo" else "sup", pkpmLBONodalFracString(slope_c[k])),
+  printf(fh, "} ~%")
+)$
+
+/* The physical centre and width of a cell from its (linear) map, a list of two C expressions. */
+pkpmLBONodalCellGeo(vmap) := block(
+  [bas],
   bas : pkpmLBONodalBasis,
-  cs : makelist(concat(rc, m), m, 0, 5),
-  r : sum(cs[m+1]*xi^m, m, 0, 5),
-  eqs : append(
-    makelist(integrate(r*subst(eta = xi + 1, bas[j]), xi, -2, 0) = hl[j], j, 1, 3),
-    makelist(integrate(r*subst(eta = xi - 1, bas[j]), xi, 0, 2) = hr[j], j, 1, 3)),
-  sol : solve(eqs, cs)[1],
-  return([subst(sol, cs[1]), subst(sol, cs[2])])
+  return([sconcat(float(bas[1]), "*", vmap, "[0]"),
+    sconcat(float(rootscontract(2*coeff(bas[2], eta))), "*", vmap, "[1]")])
 )$
 
 /* Declarations of the per-block pointers of the cells in names (C names of the cell pointers). */
@@ -77,19 +136,23 @@ pkpmLBONodalBlockPtrs(fh, names, hnames) := block(
     printf(fh, "    const double *~a = &~a[b*stride]; ~%", hnames[i], names[i])
 )$
 
-/* The fluxes at the face between the cells hlo (below) and hup (above): r0<sfx> = d2 times the
-   recovered value, r1<sfx> = (2/dv) a h_upwind + d2 times the recovered slope. hu and su are the
-   upwind cell's block pointer and the value of its odd mode at the face. */
-pkpmLBONodalFaceFlux(fh, sfx, hlo, hup, hu, su, af) := block(
-  [bas, r0, r1, syms, names],
+/* The fluxes at the face between the cells hlo (below) and hup (above), for the increment of
+   the stored modes of a cell of Jacobian J and physical width dw: r0<sfx> = d2 times the
+   recovered value, with d2 = nu vtsq J (2/dw)^2, and r1<sfx> = J (2/dw) (a h_upwind + nu vtsq
+   times the recovered slope in w) = au h_upwind + d1 slope, with d1 = nu vtsq J (2/dw) and au
+   the drag speed times J (2/dw) over the Jacobian of the upwind cell. hu and su are the upwind
+   cell's block pointer and the value of its odd mode at the face; rv and rs are the names of
+   the recovery weights of the face. */
+pkpmLBONodalFaceFlux(fh, sfx, hlo, hup, hu, su, au, rv, rs) := block(
+  [bas, names, k],
   bas : pkpmLBONodalBasis,
-  [r0, r1] : pkpmLBONodalRecovery(),
-  syms : [hl[1], hl[2], hl[3], hr[1], hr[2], hr[3]],
-  names : append(makelist(sconcat(hlo, "[", j, "]"), j, 0, 2), makelist(sconcat(hup, "[", j, "]"), j, 0, 2)),
-  printf(fh, "    const double r0~a = d2*(~a); ~%", sfx, pkpmLBONodalLinComb(pkpmLBONodalCoefs(r0, syms), names)),
-  printf(fh, "    const double r1~a = ~a*(~a*~a[0] + ~a*~a[1] + ~a*~a[2]) ~%", sfx, af,
+  names : append(makelist(sconcat(hlo, "[", k, "]"), k, 0, 2), makelist(sconcat(hup, "[", k, "]"), k, 0, 2)),
+  printf(fh, "    const double r0~a = d2*(~a); ~%", sfx,
+    simplode(makelist(sconcat(rv, "[", k-1, "]*", names[k]), k, 1, 6), " + ")),
+  printf(fh, "    const double r1~a = ~a*(~a*~a[0] + ~a*~a[1] + ~a*~a[2]) ~%", sfx, au,
     float(bas[1]), hu, su, hu, float(subst(eta = 1, bas[3])), hu),
-  printf(fh, "      + d2*(~a); ~%", pkpmLBONodalLinComb(pkpmLBONodalCoefs(r1, syms), names))
+  printf(fh, "      + d1*(~a); ~%",
+    simplode(makelist(sconcat(rs, "[", k-1, "]*", names[k]), k, 1, 6), " + "))
 )$
 
 /* Coefficients [of r1, of r0] of the increment of mode j of the cell below a face (side = 1,
@@ -101,44 +164,69 @@ pkpmLBONodalFaceIncr(j, side) := block(
   return([side*subst(eta = side, bas[j]), -side*subst(eta = side, dbas[j])])
 )$
 
-/* The upwind cell and the sign of its odd mode for a face with drag speed af. */
-pkpmLBONodalUpwind(fh, sfx, af, lo, up) := block(
+/* The upwind cell of a face with drag speed af (lo below, up above), the sign of its odd mode
+   at the face and au, the drag speed times rdx = J (2/dw) of the updated cell over the Jacobian
+   of the upwind cell (jlo, jup: names of one over the Jacobians). */
+pkpmLBONodalUpwind(fh, sfx, af, lo, up, jlo, jup) := block(
   [bas],
   bas : pkpmLBONodalBasis,
   printf(fh, "  const double *fu~a = ~a < 0.0 ? ~a : ~a; ~%", sfx, af, lo, up),
   printf(fh, "  const double su~a = ~a < 0.0 ? ~a : ~a; ~%", sfx, af,
-    float(subst(eta = 1, bas[2])), float(subst(eta = -1, bas[2])))
+    float(subst(eta = 1, bas[2])), float(subst(eta = -1, bas[2]))),
+  printf(fh, "  const double au~a = rdx*~a*(~a < 0.0 ? ~a : ~a); ~%", sfx, af, af, jlo, jup)
 )$
 
-pkpmLBONodalArgs : "const double *w, const double *dxv, double nu, double nu_u, double nu_vtsq, int stride"$
+/* The physical drag speed at the lower (side = -1) or upper (side = 1) face of the cell of map vmap. */
+pkpmLBONodalFaceSpeed(fh, nm, vmap, side) := block(
+  [bas],
+  bas : pkpmLBONodalBasis,
+  printf(fh, "  const double ~a = nu*(~a*~a[0] ~a ~a*~a[1]) - nu_u; ~%", nm, float(bas[1]), vmap,
+    if side = 1 then "+" else "-", float(coeff(bas[2], eta)), vmap)
+)$
 
-pkpmLBONodalComments(fh) := (
-  printf(fh, "  // w[1]:    Velocity cell centre. ~%"),
-  printf(fh, "  // dxv[1]:  Velocity cell width. ~%"),
+pkpmLBONodalArgsGrid : "const double *w, const double *dxv"$
+pkpmLBONodalArgsNode : "double nu, double nu_u, double nu_vtsq, int stride"$
+pkpmLBONodalArgsVol : sconcat(pkpmLBONodalArgsGrid, ", const double *vmap, ", pkpmLBONodalArgsNode,
+  ", const double *f, double* GKYL_RESTRICT out")$
+pkpmLBONodalArgsSurf : sconcat(pkpmLBONodalArgsGrid,
+  ", const double *vmap_l, const double *vmap_c, const double *vmap_r",
+  ", const double *jacob_vel_l, const double *jacob_vel_c, const double *jacob_vel_r, ", pkpmLBONodalArgsNode,
+  ", const double *fl, const double *fc, const double *fr, double* GKYL_RESTRICT out")$
+pkpmLBONodalArgsBoundarySurf : sconcat(pkpmLBONodalArgsGrid,
+  ", const double *vmap_edge, const double *vmap_skin",
+  ", const double *jacob_vel_edge, const double *jacob_vel_skin, ", pkpmLBONodalArgsNode,
+  ", int edge, const double *fedge, const double *fskin, double* GKYL_RESTRICT out")$
+pkpmLBONodalRecoveryNm : "lbo_pkpm_nodal_recovery_1v_p2"$
+
+pkpmLBONodalComments(fh, vmapComment) := (
+  printf(fh, "  // w[1]:    Computational velocity cell centre. ~%"),
+  printf(fh, "  // dxv[1]:  Computational velocity cell width. ~%"),
+  printf(fh, "  // ~a ~%", vmapComment),
   printf(fh, "  // nu:      Collision frequency at the node. ~%"),
   printf(fh, "  // nu_u:    Collision frequency times the drag velocity at the node. ~%"),
   printf(fh, "  // nu_vtsq: Collision frequency times the thermal speed squared at the node. ~%"),
-  printf(fh, "  // stride:  Offset between the blocks [F_0, G_1, M0_perp (3), N_perp (3)] of a cell. ~%")
+  printf(fh, "  // stride:  Offset between the blocks [F_0, G_1, M0_perp (3), N_perp (3)] of a cell (stored with the velocity Jacobian). ~%")
 )$
 
 /* The volume kernel: drag and diffusion volume terms on every block and the local couplings. */
 pkpmLBONodalVol(fh, funcNm) := block(
-  [bas, hc, h_e, a_e, drag_c, diff_c, j, names, k, d, nb],
+  [bas, hc, h_e, a_e, drag_c, diff_c, j, names, k, d, nb, geo],
   bas : pkpmLBONodalBasis,
   nb : length(pkpmLBOBlocks),
   hc : [h[0], h[1], h[2]],
   h_e : sum(hc[j]*bas[j], j, 1, 3),
-  /* (2/dv) a = a0 + a1 eta, with a0 = (2/dv) (nu wc - nu u) and a1 = nu. */
+  /* (2/dw) a = a0 + a1 eta, with a0 = (2/dw) (nu wc - nu u) and a1 = nu. */
   a_e : a0 + a1*eta,
   drag_c : makelist(-integrate(a_e*h_e*diff(bas[j], eta), eta, -1, 1), j, 1, 3),
   diff_c : makelist(d2*integrate(diff(bas[j], eta, 2)*h_e, eta, -1, 1), j, 1, 3),
 
-  printf(fh, "GKYL_CU_DH void ~a(~a, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, pkpmLBONodalArgs),
-  pkpmLBONodalComments(fh),
+  printf(fh, "GKYL_CU_DH void ~a(~a) ~%{ ~%", funcNm, pkpmLBONodalArgsVol),
+  pkpmLBONodalComments(fh, "vmap:    Velocity map of the cell."),
   printf(fh, "  // f:       Velocity expansions of the blocks at the node. ~%"),
   printf(fh, "  // out:     Incremented output. ~%"),
-  printf(fh, "  const double rdv = 2.0/dxv[0]; ~%"),
-  printf(fh, "  const double a0 = rdv*(nu*w[0] - nu_u), a1 = nu, d2 = nu_vtsq*rdv*rdv; ~%"),
+  geo : pkpmLBONodalCellGeo("vmap"),
+  printf(fh, "  const double wc = ~a, rdv = 2.0/(~a); ~%", geo[1], geo[2]),
+  printf(fh, "  const double a0 = rdv*(nu*wc - nu_u), a1 = nu, d2 = nu_vtsq*rdv*rdv; ~%"),
   printf(fh, "  for (int b = 0; b < ~a; ++b) { ~%", nb),
   printf(fh, "    const double *h = &f[b*stride]; ~%"),
   printf(fh, "    double *o = &out[b*stride]; ~%"),
@@ -169,24 +257,31 @@ pkpmLBONodalVol(fh, funcNm) := block(
 
 /* The surface kernel: the fluxes at the two faces of a cell with both neighbours. */
 pkpmLBONodalSurf(fh, funcNm) := block(
-  [j, cl, cr, nb],
+  [j, cl, cr, nb, geo],
   nb : length(pkpmLBOBlocks),
-  printf(fh, "GKYL_CU_DH void ~a(~a, const double *fl, const double *fc, const double *fr, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, pkpmLBONodalArgs),
-  pkpmLBONodalComments(fh),
+  printf(fh, "GKYL_CU_DH void ~a(~a) ~%{ ~%", funcNm, pkpmLBONodalArgsSurf),
+  pkpmLBONodalComments(fh, "vmap_l/vmap_c/vmap_r, jacob_vel_l/jacob_vel_c/jacob_vel_r: Velocity map and its Jacobian (constant in a cell) in the cell below, the cell and the cell above."),
   printf(fh, "  // fl/fc/fr: Velocity expansions of the blocks at the node in the cell below, the cell and the cell above. ~%"),
   printf(fh, "  // out:     Incremented output in the cell. ~%"),
-  printf(fh, "  const double rdv = 2.0/dxv[0]; ~%"),
-  printf(fh, "  const double d2 = nu_vtsq*rdv*rdv; ~%"),
-  printf(fh, "  // Drag speed (times 2/dv) at the lower and upper faces; the upwind cell is the one above a face where it is >= 0. ~%"),
-  printf(fh, "  const double af_l = rdv*(nu*(w[0] - 0.5*dxv[0]) - nu_u); ~%"),
-  printf(fh, "  const double af_r = rdv*(nu*(w[0] + 0.5*dxv[0]) - nu_u); ~%"),
-  pkpmLBONodalUpwind(fh, "_l", "af_l", "fl", "fc"),
-  pkpmLBONodalUpwind(fh, "_r", "af_r", "fc", "fr"),
+  geo : makelist(pkpmLBONodalCellGeo(vm)[2], vm, ["vmap_l", "vmap_c", "vmap_r"]),
+  printf(fh, "  const double dw_l = ~a, dw_c = ~a, dw_r = ~a; ~%", geo[1], geo[2], geo[3]),
+  printf(fh, "  const double jl_inv = 1.0/jacob_vel_l[0], jc_inv = 1.0/jacob_vel_c[0], jr_inv = 1.0/jacob_vel_r[0]; ~%"),
+  printf(fh, "  // rdx is the Jacobian of the cell times 2 over its physical width. ~%"),
+  printf(fh, "  const double rdx = 2.0/dxv[0], rdv = 2.0/dw_c; ~%"),
+  printf(fh, "  const double d1 = nu_vtsq*rdx, d2 = d1*rdv; ~%"),
+  printf(fh, "  // Drag speed at the lower and upper faces; the upwind cell is the one above a face where it is >= 0. ~%"),
+  pkpmLBONodalFaceSpeed(fh, "af_l", "vmap_c", -1),
+  pkpmLBONodalFaceSpeed(fh, "af_r", "vmap_c", 1),
+  pkpmLBONodalUpwind(fh, "_l", "af_l", "fl", "fc", "jl_inv", "jc_inv"),
+  pkpmLBONodalUpwind(fh, "_r", "af_r", "fc", "fr", "jc_inv", "jr_inv"),
+  printf(fh, "  double rv_l[6], rs_l[6], rv_r[6], rs_r[6]; ~%"),
+  printf(fh, "  ~a(dw_l, dw_c, jl_inv, jc_inv, rv_l, rs_l); ~%", pkpmLBONodalRecoveryNm),
+  printf(fh, "  ~a(dw_c, dw_r, jc_inv, jr_inv, rv_r, rs_r); ~%", pkpmLBONodalRecoveryNm),
   printf(fh, "  for (int b = 0; b < ~a; ++b) { ~%", nb),
   pkpmLBONodalBlockPtrs(fh, ["fl", "fc", "fr", "fu_l", "fu_r"], ["hl", "hc", "hr", "hu_l", "hu_r"]),
   printf(fh, "    double *o = &out[b*stride]; ~%"),
-  pkpmLBONodalFaceFlux(fh, "_l", "hl", "hc", "hu_l", "su_l", "af_l"),
-  pkpmLBONodalFaceFlux(fh, "_r", "hc", "hr", "hu_r", "su_r", "af_r"),
+  pkpmLBONodalFaceFlux(fh, "_l", "hl", "hc", "hu_l", "su_l", "au_l", "rv_l", "rs_l"),
+  pkpmLBONodalFaceFlux(fh, "_r", "hc", "hr", "hu_r", "su_r", "au_r", "rv_r", "rs_r"),
   /* The cell is above its lower face (side -1) and below its upper face (side 1). */
   for j : 1 thru 3 do (
     cl : pkpmLBONodalFaceIncr(j, -1),
@@ -198,32 +293,43 @@ pkpmLBONodalSurf(fh, funcNm) := block(
 )$
 
 /* The boundary surface kernel: the fluxes at the single interior face of a cell at an end of the
-   velocity grid, and the term - psi_j' h of the diffusion at that end, where the flux vanishes. */
+   velocity grid, and the term - psi_j' h of the diffusion at that end, where the flux vanishes
+   (a term of the cell alone, so it acts on the stored modes with (2/dw)^2). */
 pkpmLBONodalBoundarySurf(fh, funcNm) := block(
-  [bas, dbas, j, c, side, nb],
+  [bas, dbas, j, c, side, nb, geo],
   bas : pkpmLBONodalBasis,
   dbas : diff(bas, eta),
   nb : length(pkpmLBOBlocks),
-  printf(fh, "GKYL_CU_DH void ~a(~a, int edge, const double *fedge, const double *fskin, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, pkpmLBONodalArgs),
-  pkpmLBONodalComments(fh),
+  printf(fh, "GKYL_CU_DH void ~a(~a) ~%{ ~%", funcNm, pkpmLBONodalArgsBoundarySurf),
+  pkpmLBONodalComments(fh, "vmap_edge/vmap_skin, jacob_vel_edge/jacob_vel_skin: Velocity map and its Jacobian (constant in a cell) in the interior neighbour and in the cell."),
   printf(fh, "  // edge:    -1 for the cell at the lower end of the velocity grid, 1 for the cell at the upper end. ~%"),
   printf(fh, "  // fedge/fskin: Velocity expansions of the blocks at the node in the interior neighbour and in the cell (w, dxv are the cell's). ~%"),
   printf(fh, "  // out:     Incremented output in the cell. ~%"),
-  printf(fh, "  const double rdv = 2.0/dxv[0]; ~%"),
-  printf(fh, "  const double d2 = nu_vtsq*rdv*rdv; ~%"),
+  geo : makelist(pkpmLBONodalCellGeo(vm)[2], vm, ["vmap_edge", "vmap_skin"]),
+  printf(fh, "  const double dw_e = ~a, dw_s = ~a; ~%", geo[1], geo[2]),
+  printf(fh, "  const double je_inv = 1.0/jacob_vel_edge[0], js_inv = 1.0/jacob_vel_skin[0]; ~%"),
+  printf(fh, "  // rdx is the Jacobian of the cell times 2 over its physical width. ~%"),
+  printf(fh, "  const double rdx = 2.0/dxv[0], rdv = 2.0/dw_s; ~%"),
+  printf(fh, "  const double d1 = nu_vtsq*rdx, d2 = d1*rdv, d2_s = nu_vtsq*rdv*rdv; ~%"),
+  printf(fh, "  double rv[6], rs[6]; ~%"),
   for side : 1 thru 2 do (
     /* side 1: lower end, interior face above the cell; side 2: upper end, face below it. */
     if side = 1 then printf(fh, "  if (edge == -1) { ~%") else printf(fh, "  } else { ~%"),
-    printf(fh, "  const double af = rdv*(nu*(w[0] ~a 0.5*dxv[0]) - nu_u); ~%", if side = 1 then "+" else "-"),
-    if side = 1 then pkpmLBONodalUpwind(fh, "", "af", "fskin", "fedge")
-    else pkpmLBONodalUpwind(fh, "", "af", "fedge", "fskin"),
+    pkpmLBONodalFaceSpeed(fh, "af", "vmap_skin", if side = 1 then 1 else -1),
+    if side = 1 then (
+      pkpmLBONodalUpwind(fh, "", "af", "fskin", "fedge", "js_inv", "je_inv"),
+      printf(fh, "  ~a(dw_s, dw_e, js_inv, je_inv, rv, rs); ~%", pkpmLBONodalRecoveryNm)
+    ) else (
+      pkpmLBONodalUpwind(fh, "", "af", "fedge", "fskin", "je_inv", "js_inv"),
+      printf(fh, "  ~a(dw_e, dw_s, je_inv, js_inv, rv, rs); ~%", pkpmLBONodalRecoveryNm)
+    ),
     printf(fh, "  for (int b = 0; b < ~a; ++b) { ~%", nb),
     pkpmLBONodalBlockPtrs(fh, ["fedge", "fskin", "fu"], ["he", "hs", "hu"]),
     printf(fh, "    double *o = &out[b*stride]; ~%"),
-    if side = 1 then pkpmLBONodalFaceFlux(fh, "", "hs", "he", "hu", "su", "af")
-    else pkpmLBONodalFaceFlux(fh, "", "he", "hs", "hu", "su", "af"),
-    /* h at the end of the grid (eta = -1 lower, 1 upper), times d2. */
-    printf(fh, "    const double hw = d2*(~a); ~%", pkpmLBONodalLinComb(
+    if side = 1 then pkpmLBONodalFaceFlux(fh, "", "hs", "he", "hu", "su", "au", "rv", "rs")
+    else pkpmLBONodalFaceFlux(fh, "", "he", "hs", "hu", "su", "au", "rv", "rs"),
+    /* h at the end of the grid (eta = -1 lower, 1 upper), times nu vtsq (2/dw)^2. */
+    printf(fh, "    const double hw = d2_s*(~a); ~%", pkpmLBONodalLinComb(
       subst(eta = (if side = 1 then -1 else 1), bas), ["hs[0]", "hs[1]", "hs[2]"])),
     for j : 1 thru 3 do (
       /* interior face: the cell is below it at the lower end (side 1), above it at the upper end;

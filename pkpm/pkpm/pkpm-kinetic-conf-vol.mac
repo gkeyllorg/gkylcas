@@ -62,10 +62,12 @@ calcPKPMKineticConfVol(fh, funcNm, cdim) := block(
   pkpmWriteIncrExprs(fh, out, stream_X, clst),
   printf(fh, "} ~%~%"),
 
-  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos,
-  const double *bvar, const double *u, const double *xi, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *vmap,
+  const double *jacob_pos, const double *bvar, const double *u, const double *xi, const double *f,
+  double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]:      Cell-center coordinates (computational). ~%"),
   printf(fh, "  // dxv[NDIM]:    Cell spacing (computational). ~%"),
+  printf(fh, "  // vmap:         Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). ~%"),
   printf(fh, "  // jacob_pos:    Position-map Jacobian per configuration direction (cdim blocks of 2 equal ~%"),
   printf(fh, "  //               entries); the streaming divergence in direction d carries 1/J_d. ~%"),
   printf(fh, "  // bvar:         Magnetic field unit vector [bx, by, bz]. ~%"),
@@ -90,8 +92,9 @@ calcPKPMKineticConfVol(fh, funcNm, cdim) := block(
     for i : 1 thru n2 do
       printf(fh, "  xb[~a] = ~a; ~%", (d-1)*n2 + i - 1, float(expand(xb_c[i])))
   ),
+  printf(fh, "  const double wvpar = ~a*vmap[0], dvpar = ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(6))),
   printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
-  printf(fh, "    ~a_block(dx1, w[~a], dxv[~a], xb, u, &f[c*~a], &out[c*~a]); ~%", funcNm, cdim, cdim, NP, NP),
+  printf(fh, "    ~a_block(dx1, wvpar, dvpar, xb, u, &f[c*~a], &out[c*~a]); ~%", funcNm, NP, NP),
   printf(fh, "  } ~%"),
   printf(fh, "  return 0.0; ~%"),
   printf(fh, "} ~%")

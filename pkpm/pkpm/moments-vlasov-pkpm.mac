@@ -2,7 +2,14 @@
     parallel-kinetic-perpendicular-moment (pkpm) model. 
     Note the Vlasov equation is in the local plasma rest frame in this model
     so the second moment is the parallel pressure and third moment is parallel heat
-    flux (no Reynolds stress for example). */
+    flux (no Reynolds stress for example).
+
+    The input distributions are the stored ones: the velocity-space Jacobian of the
+    continuous piecewise-linear (C^0) velocity map times the distributions, on the
+    computational grid of the normalized velocity. A moment is the integral of the stored
+    array over the computational cell, with the physical w of the map (vmap: the two
+    coefficients of the linear map of the cell on the orthonormal 1D basis, as stored by
+    gkyl_vlasov_velocity_map; the identity map gives the cell centre and width). */
 
 load("core/modal-basis.mac");
 load("util_maxima/out-scripts.mac");
@@ -35,9 +42,15 @@ calcPKPMUpdateMoments(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
   NP : length(bP),
   NC : length(bC),
 
-  printf(fh, "GKYL_CU_DH void ~a_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, double mass, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
+  printf(fh, "GKYL_CU_DH void ~a_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, const double *vmap, double mass, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
+  printf(fh, "  // w[NDIM]:   Cell-center coordinates (computational). ~%"),
+  printf(fh, "  // dxv[NDIM]: Cell spacing (computational). ~%"),
+  printf(fh, "  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). ~%"),
+  printf(fh, "  // mass:      Mass of the species (the moments are mass weighted). ~%"),
+  printf(fh, "  // f:         Stored distributions [F, G, M0_perp, N_perp] (velocity-space Jacobian included). ~%"),
+  printf(fh, "  // out:       Incremented moments. ~%"),
   printf(fh, "  const double volFact = dxv[~a]/2.0; ~%", cdim),
-  printf(fh, "  const double wvpar = w[~a], dvpar = dxv[~a]; ~%", cdim, cdim),
+  printf(fh, "  const double wvpar = ~a*vmap[0], dvpar = ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(6))),
   printf(fh, "  const double wvpar_sq = wvpar*wvpar, dvpar_sq = dvpar*dvpar; ~%"),
   printf(fh, "  const double wvpar_cu = wvpar*wvpar*wvpar, dvpar_cu = dvpar*dvpar*dvpar; ~%"),
   printf(fh, "~%"),
@@ -100,9 +113,15 @@ calcPKPMDiagMoments(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
   NP : length(bP),
   NC : length(bC),
 
-  printf(fh, "GKYL_CU_DH void ~a_diag_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, double mass, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
+  printf(fh, "GKYL_CU_DH void ~a_diag_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, const double *vmap, double mass, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
+  printf(fh, "  // w[NDIM]:   Cell-center coordinates (computational). ~%"),
+  printf(fh, "  // dxv[NDIM]: Cell spacing (computational). ~%"),
+  printf(fh, "  // vmap:      Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). ~%"),
+  printf(fh, "  // mass:      Mass of the species (the moments are mass weighted). ~%"),
+  printf(fh, "  // f:         Stored distributions [F, G, M0_perp, N_perp] (velocity-space Jacobian included). ~%"),
+  printf(fh, "  // out:       Incremented moments. ~%"),
   printf(fh, "  const double volFact = dxv[~a]/2.0; ~%", cdim),
-  printf(fh, "  const double wvpar = w[~a], dvpar = dxv[~a]; ~%", cdim, cdim),
+  printf(fh, "  const double wvpar = ~a*vmap[0], dvpar = ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(6))),
   printf(fh, "  const double wvpar_sq = wvpar*wvpar, dvpar_sq = dvpar*dvpar; ~%"),
   printf(fh, "  const double wvpar_cu = wvpar*wvpar*wvpar, dvpar_cu = dvpar*dvpar*dvpar; ~%"),
   printf(fh, "  const double wvpar_qu = wvpar*wvpar*wvpar*wvpar, dvpar_qu = dvpar*dvpar*dvpar*dvpar; ~%"),
