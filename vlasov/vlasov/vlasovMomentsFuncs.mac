@@ -612,7 +612,8 @@ calcMoments(fh, funcNm, cdim, vdim, basisFun, polyOrder, calcHamilPhase) := bloc
 calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, mom) := block(
   [varsC, bC, varsV, bV, varsP, bP, NC, NV, NP, nq, NQV, cIdx, mIdx, coefL, degV, coefV, vars1,
    phi1, x1, w1, E, Et, Dm, flat, tupOf, phase, sparse, needM0, needM1, needM2, intg, lab, Bt,
-   modalF, modalH, velH, m0, m1, m2, Fs, Hs, sSyms, bcq, nm, k, c, m, d, i, j, a, b, t, base],
+   modalF, modalH, velH, m0, m1, m1p, m2, Fs, Hs, sSyms, bcq, nm, k, c, m, d, i, j, a, b, t, base,
+   pmom],
 
   [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis("tensor", cdim, vdim, 1),
   NC : length(bC), NV : length(bV), NP : length(bP), nq : 3, NQV : nq^vdim,
@@ -629,6 +630,8 @@ calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, mom) := block(
   needM1 : member(mom, ["M1i", "five_moments", "int_five_moments"]),
   needM2 : member(mom, ["M2", "five_moments", "int_five_moments"]),
   intg : is(mom = "int_five_moments"),
+  /* The five moments take the momentum int p_i Jf (p_i the velocity map) as their first moment. */
+  pmom : needM0,
 
   /* Coefficient tuples (flat 1D-degree index) of f and H: per configuration-space mode for the
      phase-space expansions, and the velocity-space Hamiltonian (sparse: modes of at most one
@@ -649,17 +652,28 @@ calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, mom) := block(
     sum(Dm[tp[dd]+1][bb+1]*H[flat(makelist(if e = dd then bb else tp[e], e, 1, vdim))+1], bb, 0, nq-1)
     *sum(arraymake(eval_string(sconcat("bdiv_v", lb)), [nq*tp[dd]+bb])*F[flat(makelist(if e = dd then bb else tp[e], e, 1, vdim))+1], bb, 0, nq-1)),
     ii, 1, NQV))),
+  /* m1p = int p_i F: p_i(v_i) is the cubic velocity map (orthonormal 1D Legendre coefficients
+     vmap_v<i>[0..3]); its cubic part is orthogonal to the at most quadratic F, and the other
+     directions integrate the constant modes. */
+  m1p : lambda([F, dd], block([lb : clabels[dd]], 2^((vdim-1)/2)*sum(
+    arraymake(eval_string(sconcat("vmap_v", lb)), [bb])*F[flat(makelist(if e = dd then bb else 0, e, 1, vdim))+1],
+    bb, 0, nq-1))),
 
   nm : sconcat(funcNm, "_hamil_", hamil_rep, "_", mom, "_", cdim, "x", vdim, "v_tensor_p1"),
   if mom = "M2" then
     printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const int *idx, 
     const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", nm)
+  else if pmom then
+    printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const int *idx, 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", nm)
   else
     printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const int *idx, 
     const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", nm),
   if intg then printf(fh, "  double volFact = ~a*~a; ~%", volExprTot(cdim+vdim), float(1/(2^(cdim+vdim))))
   else printf(fh, "  double volFact = ~a/~a; ~%", volExpr(cdim, vdim), 2^vdim),
-  if needM1 then for d : 1 thru vdim do block([lb : clabels[d]],
+  if pmom then for d : 1 thru vdim do
+    printf(fh, "  const double *vmap_v~a = &vmap[~a]; ~%", clabels[d], 4*(d-1)),
+  if needM1 and not pmom then for d : 1 thru vdim do block([lb : clabels[d]],
     printf(fh, "  const double dv1~a = 2.0/dxv[~a]; ~%", d-1, cdim+d-1),
     printf(fh, "  const double *jacob_v~a = &jacob_vel[~a]; ~%", lb, nq*(d-1)),
     /* Division by J along direction d at its 3 nodes, as a 1D matrix on the coefficients. */
@@ -677,7 +691,8 @@ calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, mom) := block(
         base : if intg then 0 else c-1,
         if needM0 then outs : endcons([base, m0(F)], outs),
         if needM1 then for d : 1 thru vdim do
-          outs : endcons([base + (if intg then d else NC*(d - (if mom = "M1i" then 1 else 0))), m1(velH, F, d)], outs),
+          outs : endcons([base + (if intg then d else NC*(d - (if mom = "M1i" then 1 else 0))),
+            (if pmom then m1p(F, d) else m1(velH, F, d))], outs),
         if needM2 then
           outs : endcons([base + (if mom = "M2" then 0 else (if intg then vdim+1 else NC*(vdim+1))), m2(velH, F)], outs),
         for o in outs do printf(fh, "  out[~a] += ~a; ~%", o[1], float(expand(volFact*cf*o[2])))
@@ -688,12 +703,17 @@ calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, mom) := block(
        configuration-space modes of the velocity integrals. */
     printf(fh, "  out[0] += ~a; ~%", float(expand(volFact*2^(cdim/2)*m0(modalF(1, f))))),
     for d : 1 thru vdim do
-      printf(fh, "  out[~a] += ~a; ~%", d, float(expand(volFact*sum(m1(modalF(c, hamil), modalF(c, f), d), c, 1, NC)))),
+      printf(fh, "  out[~a] += ~a; ~%", d, float(expand(volFact*(if pmom then 2^(cdim/2)*m1p(modalF(1, f), d)
+        else sum(m1(modalF(c, hamil), modalF(c, f), d), c, 1, NC))))),
     printf(fh, "  out[~a] += ~a; ~%", vdim+1, float(expand(volFact*sum(m2(modalF(c, hamil), modalF(c, f)), c, 1, NC))))
   ) else (
     /* M0 needs no node: the velocity integral only reads the constant velocity coefficient. */
     if needM0 then for c : 1 thru (if intg then 1 else NC) do
       printf(fh, "  out[~a] += ~a; ~%", c-1, float(expand(volFact*(if intg then 2^(cdim/2) else 1)*m0(modalF(c, f))))),
+    /* Nor does the momentum of the five moments: p_i is a function of v_i alone. */
+    if pmom then for c : 1 thru (if intg then 1 else NC) do for d : 1 thru vdim do
+      printf(fh, "  out[~a] += ~a; ~%", (if intg then d else c-1 + NC*d),
+        float(expand(volFact*(if intg then 2^(cdim/2) else 1)*m1p(modalF(c, f), d)))),
     sSyms : makelist(eval_string(sconcat("s", d-1)), d, 1, cdim),
     printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", 2^cdim),
     for d : 1 thru cdim do
@@ -705,13 +725,13 @@ calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, mom) := block(
     for i : 1 thru NQV do printf(fh, "  h_node[~a] = ~a; ~%", i-1,
       float(expand(sum(bcq[c]*modalF(c, hamil)[i], c, 1, NC)))),
     Fs : makelist(f_node[i-1], i, 1, NQV), Hs : makelist(h_node[i-1], i, 1, NQV),
-    if needM1 then for d : 1 thru vdim do
+    if needM1 and not pmom then for d : 1 thru vdim do
       printf(fh, "  const double m1_~a = ~a; ~%", clabels[d], float(expand(m1(Hs, Fs, d)))),
     if needM2 then printf(fh, "  const double m2q = ~a; ~%", float(expand(m2(Hs, Fs)))),
     /* Projection onto the configuration-space modes (Gauss-Legendre weights 1). */
     for c : 1 thru (if intg then 1 else NC) do block([cf : if intg then 1 else bcq[c]],
       base : if intg then 0 else c-1,
-      if needM1 then for d : 1 thru vdim do
+      if needM1 and not pmom then for d : 1 thru vdim do
         printf(fh, "  out[~a] += ~a; ~%", base + (if intg then d else NC*(d - (if mom = "M1i" then 1 else 0))),
           float(expand(volFact*cf*eval_string(sconcat("m1_", clabels[d]))))),
       if needM2 then
