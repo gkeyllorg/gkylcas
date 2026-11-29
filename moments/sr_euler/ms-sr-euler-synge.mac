@@ -1,0 +1,8 @@
+load("moments/sr_euler/sr-euler-synge.mac")$
+load(stringproc)$
+/* Tables of the exact Maxwell-Juttner (Synge) gas for wv_sr_euler: pieces [0, 2^-10] and 80 half
+   octaves up to 2^30, degree 12 for (h - 1)/Theta and h', degree 8 for Theta/eps. */
+
+fh : openw("~/max-out/gkyl_sr_euler_synge_tables.h")$
+writeSrEulerSyngeTables(fh, -10, 80, 12, 8)$
+close(fh)$
