@@ -1,0 +1,336 @@
+/* Kernels of the DG special relativistic Euler equations, state [D, S_x, S_y, S_z, tau]
+   (moments/zero/gkyl_wv_sr_euler.h), p = 1:
+
+   - the volume term, by 2^cdim-point Gauss-Legendre quadrature of the flux at the interior nodes,
+     from the node values of the state (dg_conf_nodal_conf_to_nodal) and the primitive variables
+     that the fluid-variables updater recovers at the same nodes. Every term of the flux is a
+     product of two p = 1 factors, so this equals the exactly integrated volume term of the p = 1
+     interpolants of the node values; it also returns the CFL frequency from the nodal |lambda+-|;
+   - the surface terms, with the numerical flux of the Riemann solver of the wave equation object
+     (sr_euler_numerical_flux of gkyl_wv_sr_euler_priv.h: each face state recovered once) at the
+     surface Gauss-Legendre nodes, as the Euler surface kernels;
+   - the vertex positivity limiter of D and q (Zhang & Shu 2010 with the admissible set of Wu &
+     Tang 2015): the D slopes are scaled so that D_v >= eps D_avg at the vertices, then all slopes
+     so that q(U_v) >= eps q_avg, with q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) concave. Vertex
+     admissibility implies admissibility everywhere in a p = 1 cell. */
+
+load("core/modal-basis.mac")$
+load("util_maxima/out-scripts.mac")$
+load(stringproc)$
+load("core/nodal_operations/nodal_functions.mac")$
+fpprec : 24$
+
+srFlds : ["D", "Sx", "Sy", "Sz", "tau"]$
+srCvars : [x, y, z]$
+
+/* Volume term: sr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, prim, fluid, out). prim holds the
+   primitive variables at the 2^cdim interior Gauss-Legendre nodes in the node order of
+   gkyl_dg_conf_nodal, in blocks [v_x, v_y, v_z, p, cs^2]. */
+calcSrEulerVol(fh, funcNm, cdim, basisFun) := block(
+  [varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx],
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  nodes : gaussOrd(2, cdim),
+  NN : length(nodes),
+
+  printf(fh, "#include <gkyl_sr_euler_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, const double *prim, ~%", funcNm),
+  printf(fh, "  const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
+  printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
+  printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
+  printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal~%"),
+  printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
+  printf(fh, "  // prim:      Primitive variables at the ~a interior Gauss-Legendre nodes (node order of~%", NN),
+  printf(fh, "  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, cs^2].~%"),
+  printf(fh, "  // fluid:     [D, S_x, S_y, S_z, tau], Fluid input state vector.~%"),
+  printf(fh, "  // out:       Incremented output.~%"),
+  printf(fh, "  // Returns the CFL frequency, sum_d (2p+1) max |lambda_d| / dx_d over the nodes.~%"),
+  printf(fh, "~%"),
+  for d : 1 thru cdim do
+    printf(fh, "  const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
+  printf(fh, "~%"),
+
+  /* Node values of the state, by the conversion of gkyl_dg_conf_nodal. */
+  printf(fh, "  double qn[~a]; ~%", 5*NN),
+  for m : 1 thru 5 do
+    printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
+  printf(fh, "  const double *vel[3] = {&prim[0], &prim[~a], &prim[~a]}; ~%", NN, 2*NN),
+  printf(fh, "  const double *p = &prim[~a], *cs2 = &prim[~a]; ~%", 3*NN, 4*NN),
+  printf(fh, "~%"),
+
+  /* Flux of each direction at the nodes, flux<d>[m*NN + q], and the largest |lambda|. */
+  for d : 1 thru cdim do
+    printf(fh, "  double flux~a[~a]; ~%", srCvars[d], 5*NN),
+  printf(fh, "  double amax[~a] = {0.0}; ~%", cdim),
+  printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NN),
+  printf(fh, "    const double v2 = vel[0][q]*vel[0][q] + vel[1][q]*vel[1][q] + vel[2][q]*vel[2][q]; ~%"),
+  for d : 1 thru cdim do (
+    printf(fh, "    const double v~a = vel[~a][q]; ~%", srCvars[d], d-1),
+    printf(fh, "    flux~a[q] = qn[q]*v~a; ~%", srCvars[d], srCvars[d]),
+    for m : 1 thru 3 do (
+      if m = d then
+        printf(fh, "    flux~a[~a + q] = qn[~a + q]*v~a + p[q]; ~%", srCvars[d], m*NN, m*NN, srCvars[d])
+      else
+        printf(fh, "    flux~a[~a + q] = qn[~a + q]*v~a; ~%", srCvars[d], m*NN, m*NN, srCvars[d])
+    ),
+    printf(fh, "    flux~a[~a + q] = (qn[~a + q] + p[q])*v~a; ~%", srCvars[d], 4*NN, 4*NN, srCvars[d]),
+    printf(fh, "    amax[~a] = fmax(amax[~a], sr_euler_max_speed_dir(v~a, v2, cs2[q])); ~%", d-1, d-1, srCvars[d])
+  ),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Quadrature of the volume term: the Gauss-Legendre weights are 1 for 2 points per direction. */
+  for m : 1 thru 5 do (
+    printf(fh, "  double *out~a = &out[~a]; ~%", srFlds[m], (m-1)*NC),
+    vol : makelist(0, k, 1, NC),
+    for k : 1 thru NC do (
+      for d : 1 thru cdim do (
+        dpsi : diff(bC[k], varsC[d]),
+        for q : 1 thru NN do (
+          flx : arraymake(eval_string(sconcat("flux", srCvars[d])), [(m-1)*NN + q-1]),
+          vol[k] : vol[k] + eval_string(sconcat("dx1", d-1))*subst(makelist(varsC[i] = nodes[q][i], i, 1, cdim), dpsi)*flx
+        )
+      )
+    ),
+    writeCIncrExprs1(eval_string(sconcat("out", srFlds[m])), vol),
+    printf(fh, "~%")
+  ),
+
+  printf(fh, "  return 1.5*(~a); ~%", simplode(makelist(sconcat("dx1", d-1, "*amax[", d-1, "]"), d, 1, cdim), " + ")),
+  printf(fh, "} ~%")
+)$
+
+/* Surface term in direction dir: sr_euler_surf<x,y,z>_<c>x_<basis>_p1 with the arguments of the
+   Euler surface kernels. */
+calcSrEulerSurf(dir, fh, funcNm, cdim, basisFun) := block(
+  [varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf, basisStr, evalStr, fluxl_e, fluxr_e, incr_l,
+   incr_r, k, m, i, s, lhsNm],
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  cv : varsC[dir],
+  surfVars : delete(cv, varsC),
+  if cdim = 1 then (
+    bSurf : [1],
+    numNodes : 1
+  ) else (
+    bSurf : basisFromVars(basisFun, surfVars, 1),
+    numNodes : length(gaussOrd(2, cdim-1))
+  ),
+  NSurf : length(bSurf),
+  basisStr : sconcat(basisFun, "_", cdim, "x", "_p1"),
+
+  printf(fh, "#include <gkyl_sr_euler_kernels.h> ~%"),
+  if cdim > 1 then (
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_surfx~a_eval_quad.h> ~%", basisFun, cdim, dir),
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
+  ),
+  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
+  printf(fh, "  const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom_l, ~%"),
+  printf(fh, "  const struct gkyl_wave_cell_geom *geom_r, const double *fluid_l, const double *fluid_c, ~%"),
+  printf(fh, "  const double *fluid_r, double* GKYL_RESTRICT out) ~%{ ~%"),
+  printf(fh, "  // w[NDIM]:      Cell-center coordinates.~%"),
+  printf(fh, "  // dxv[NDIM]:    Cell spacing (computational).~%"),
+  printf(fh, "  // jacob_pos:    Position-map Jacobian per configuration direction of the cell (cdim blocks of~%"),
+  printf(fh, "  //               2 equal entries): its physical size in direction d is J_d dxv[d].~%"),
+  printf(fh, "  // wv_eqn:       SR Euler wave equation: the Riemann solver for the flux at the interfaces.~%"),
+  printf(fh, "  // geom_l:       Geometry for the left surface update.~%"),
+  printf(fh, "  // geom_r:       Geometry for the right surface update.~%"),
+  printf(fh, "  // fluid_l/c/r:  [D, S_x, S_y, S_z, tau], Fluid input state vector in left/center/right cells.~%"),
+  printf(fh, "  // out:          Incremented output.~%"),
+  printf(fh, "~%"),
+  printf(fh, "  const double dx1 = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dir-1, 2*(dir-1)),
+  printf(fh, "~%"),
+  for s in ["l", "c", "r"] do (
+    for k : 1 thru 5 do
+      printf(fh, "  const double *~a_~a = &fluid_~a[~a]; ~%", srFlds[k], s, s, (k-1)*NC),
+    printf(fh, "~%")
+  ),
+  for k : 1 thru 5 do
+    printf(fh, "  double *out~a = &out[~a]; ~%", srFlds[k], (k-1)*NC),
+  printf(fh, "~%"),
+
+  for s in ["lr", "cl", "cr", "rl"] do (
+    printf(fh, "  double q_~a[5] = {0.0}; ~%", s),
+    printf(fh, "  double q_~a_local[5] = {0.0}; ~%", s)
+  ),
+  for s in ["l", "r"] do (
+    printf(fh, "  double fhat_~a_local[5] = {0.0}; ~%", s),
+    printf(fh, "  double fhat_~a[5] = {0.0}; ~%", s),
+    printf(fh, "  double lenr_~a = geom_~a->lenr[~a]; ~%", s, s, dir-1)
+  ),
+  for k : 1 thru 5 do (
+    for s in ["l", "r"] do (
+      if cdim > 1 then printf(fh, "  double flux_~a_quad_~a[~a] = {0.0}; ~%", srFlds[k], s, numNodes),
+      printf(fh, "  double flux_~a_~a[~a] = {0.0}; ~%", srFlds[k], s, NSurf)
+    )
+  ),
+  printf(fh, "~%"),
+
+  for i : 1 thru numNodes do (
+    /* States at the quadrature point: lr (left cell, its right edge) and cl (center cell, its left
+       edge) at the left interface, cr and rl at the right interface. */
+    for s in [["lr", "l", "r", 1], ["cl", "c", "l", -1], ["cr", "c", "r", 1], ["rl", "r", "l", -1]] do (
+      for k : 1 thru 5 do (
+        if cdim = 1 then (
+          evalStr : string(float(expand(subst(cv=s[4], doExpand1(eval_string(sconcat(srFlds[k], "_", s[2])), bC)))))
+        ) else (
+          evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", srFlds[k], "_", s[2], ")")
+        ),
+        printf(fh, "  q_~a[~a] = ~a; ~%", s[1], k-1, evalStr)
+      )
+    ),
+    printf(fh, "~%"),
+    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_l->tau1[~a], geom_l->tau2[~a], geom_l->norm[~a], q_lr, q_lr_local); ~%", dir-1, dir-1, dir-1),
+    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_l->tau1[~a], geom_l->tau2[~a], geom_l->norm[~a], q_cl, q_cl_local); ~%", dir-1, dir-1, dir-1),
+    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_r->tau1[~a], geom_r->tau2[~a], geom_r->norm[~a], q_cr, q_cr_local); ~%", dir-1, dir-1, dir-1),
+    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_r->tau1[~a], geom_r->tau2[~a], geom_r->norm[~a], q_rl, q_rl_local); ~%", dir-1, dir-1, dir-1),
+    printf(fh, "~%"),
+    /* Numerical flux F(q_l) + amdq in the frame of each interface, scaled by its face length ratio. */
+    printf(fh, "  sr_euler_numerical_flux(wv_eqn, q_lr_local, q_cl_local, fhat_l_local); ~%"),
+    printf(fh, "  sr_euler_numerical_flux(wv_eqn, q_cr_local, q_rl_local, fhat_r_local); ~%"),
+    printf(fh, "  for (int i = 0; i < 5; ++i) { ~%"),
+    printf(fh, "    fhat_l_local[i] *= lenr_l; ~%"),
+    printf(fh, "    fhat_r_local[i] *= lenr_r; ~%"),
+    printf(fh, "  } ~%"),
+    printf(fh, "  sr_euler_rot_to_global(wv_eqn, geom_l->tau1[~a], geom_l->tau2[~a], geom_l->norm[~a], fhat_l_local, fhat_l); ~%", dir-1, dir-1, dir-1),
+    printf(fh, "  sr_euler_rot_to_global(wv_eqn, geom_r->tau1[~a], geom_r->tau2[~a], geom_r->norm[~a], fhat_r_local, fhat_r); ~%", dir-1, dir-1, dir-1),
+    for k : 1 thru 5 do (
+      if cdim = 1 then (
+        printf(fh, "  flux_~a_l[0] = fhat_l[~a]; ~%", srFlds[k], k-1),
+        printf(fh, "  flux_~a_r[0] = fhat_r[~a]; ~%", srFlds[k], k-1)
+      ) else (
+        printf(fh, "  flux_~a_quad_l[~a] = fhat_l[~a]; ~%", srFlds[k], i-1, k-1),
+        printf(fh, "  flux_~a_quad_r[~a] = fhat_r[~a]; ~%", srFlds[k], i-1, k-1)
+      )
+    ),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+
+  if cdim > 1 then (
+    for k : 1 thru 5 do (
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad_l, flux_~a_l); ~%", basisStr, srFlds[k], srFlds[k]),
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad_r, flux_~a_r); ~%", basisStr, srFlds[k], srFlds[k])
+    ),
+    printf(fh, "~%")
+  ),
+
+  for m : 1 thru 5 do (
+    fluxl_e : doExpand1(eval_string(sconcat("flux_", srFlds[m], "_l")), bSurf),
+    fluxr_e : doExpand1(eval_string(sconcat("flux_", srFlds[m], "_r")), bSurf),
+    incr_l : calcInnerProdList(surfVars, 1, subst(cv=-1, bC), fluxl_e),
+    incr_r : calcInnerProdList(surfVars, -1, subst(cv=1, bC), fluxr_e),
+    lhsNm : eval_string(sconcat("out", srFlds[m])),
+    writeCIncrExprsCollect1lhsc(lhsNm, dx1*(incr_l + incr_r)),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+
+  printf(fh, "  return 0.; ~%"),
+  printf(fh, "} ~%")
+)$
+
+/* Vertex positivity limiter: fluid_vars_sr_positivity_<c>x_ser_p1(eps, fluid). The q step uses the
+   concavity of q along U(t) = U_avg + t (U_v - U_avg): the chord from (0, q_avg) to (1, q_v) lies
+   below q, so its crossing t0 of eps q_avg is safe, and so is the crossing t1 >= t0 of the chord
+   from (t0, q(t0)) to (1, q_v) (regula falsi from below). Each vertex that violates the bound gets
+   the exact crossing, the root of the quadratic (E(t) - eps q_avg)^2 = D(t)^2 + |S(t)|^2, when q
+   passes the bound there, and t1 otherwise (the quadratic is a difference of large squares in
+   ultra-relativistic cells); the slopes are scaled by the smallest. Returns -1 (inadmissible cell
+   average: nothing done), or the sum of 1 (D slopes scaled) and 2 (all slopes scaled for q), 0
+   when untouched. */
+calcFluidSrPositivity(fh, funcNm, cdim) := block(
+  [varsC, bC, NC, verts, NV, k, i, j, e, sub],
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis("ser", cdim, 1),
+  NC : length(bC),
+  verts : [[]],
+  for d : 1 thru cdim do
+    verts : append(makelist(endcons(-1, v), v, verts), makelist(endcons(1, v), v, verts)),
+  NV : length(verts),
+
+  printf(fh, "#include <gkyl_sr_euler_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH int ~a(double eps, double* GKYL_RESTRICT fluid) ~%{ ~%", funcNm),
+  printf(fh, "  // eps:   Relative floor: the vertex D and q are kept above eps times their cell values. ~%"),
+  printf(fh, "  // fluid: In/out fluid state [D, S_x, S_y, S_z, tau]; the slopes are scaled toward the cell averages. ~%"),
+  printf(fh, "  // Returns -1 (inadmissible cell average: nothing done), or the sum of 1 (D slopes scaled) ~%"),
+  printf(fh, "  // and 2 (all slopes scaled for q), 0 when untouched. ~%"),
+  for i : 1 thru 5 do
+    printf(fh, "  double *~a = &fluid[~a]; ~%", srFlds[i], (i-1)*NC),
+  printf(fh, " ~%"),
+  printf(fh, "  // Cell averages. ~%"),
+  printf(fh, "  double avg[5]; ~%"),
+  for i : 1 thru 5 do
+    printf(fh, "  avg[~a] = ~a*~a[0]; ~%", i-1, float(bC[1]), srFlds[i]),
+  printf(fh, "  const double q_avg = sr_euler_q(avg); ~%"),
+  printf(fh, "  if (!(avg[0] > 0.0) || !(q_avg > 0.0)) return -1; ~%"),
+  printf(fh, " ~%"),
+  printf(fh, "  // Vertex values. ~%"),
+  printf(fh, "  double vert[~a][5]; ~%", NV),
+  for k : 1 thru NV do (
+    sub : makelist(varsC[d] = verts[k][d], d, 1, cdim),
+    for i : 1 thru 5 do (
+      e : simplode(makelist(sconcat("(", float(subst(sub, bC[j])), ")*", srFlds[i], "[", j-1, "]"), j, 1, NC), " + "),
+      printf(fh, "  vert[~a][~a] = ~a; ~%", k-1, i-1, e)
+    )
+  ),
+  printf(fh, " ~%"),
+  printf(fh, "  int flag = 0; ~%"),
+  printf(fh, "  // (1) D: scale the D slopes so that D_v >= eps D_avg. ~%"),
+  printf(fh, "  double theta = 1.0; ~%"),
+  printf(fh, "  const double d_min = eps*avg[0]; ~%"),
+  printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NV),
+  printf(fh, "    if (vert[k][0] < d_min) theta = fmin(theta, (avg[0] - d_min)/(avg[0] - vert[k][0])); ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "  if (theta < 1.0) { ~%"),
+  printf(fh, "    for (int i = 1; i < ~a; ++i) D[i] *= theta; ~%", NC),
+  printf(fh, "    for (int k = 0; k < ~a; ++k) vert[k][0] = avg[0] + theta*(vert[k][0] - avg[0]); ~%", NV),
+  printf(fh, "    flag |= 1; ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, " ~%"),
+  printf(fh, "  // (2) q: scale all slopes so that q(U_v) >= eps q_avg, by regula falsi from below. ~%"),
+  printf(fh, "  const double q_min = eps*q_avg; ~%"),
+  printf(fh, "  theta = 1.0; ~%"),
+  printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NV),
+  printf(fh, "    const double q_v = sr_euler_q(vert[k]); ~%"),
+  printf(fh, "    if (q_v < q_min) { ~%"),
+  printf(fh, "      const double t0 = (q_avg - q_min)/(q_avg - q_v); ~%"),
+  printf(fh, "      double u0[5]; ~%"),
+  printf(fh, "      for (int i = 0; i < 5; ++i) u0[i] = avg[i] + t0*(vert[k][i] - avg[i]); ~%"),
+  printf(fh, "      const double q0 = sr_euler_q(u0); ~%"),
+  printf(fh, "      const double t1 = fmax(t0 + (1.0 - t0)*(q0 - q_min)/(q0 - q_v), t0); ~%"),
+  printf(fh, "      // Exact crossing: the smallest root in (0, 1] of (E(t) - q_min)^2 - D(t)^2 - |S(t)|^2, ~%"),
+  printf(fh, "      // E = tau + D, kept when q passes the bound there (the quadratic loses digits in ~%"),
+  printf(fh, "      // ultra-relativistic cells, where t1 is taken). ~%"),
+  printf(fh, "      double du[5]; ~%"),
+  printf(fh, "      for (int i = 0; i < 5; ++i) du[i] = vert[k][i] - avg[i]; ~%"),
+  printf(fh, "      const double de = du[4] + du[0], ea = avg[4] + avg[0] - q_min; ~%"),
+  printf(fh, "      const double ra = sqrt(avg[0]*avg[0] + avg[1]*avg[1] + avg[2]*avg[2] + avg[3]*avg[3]); ~%"),
+  printf(fh, "      const double a = de*de - du[0]*du[0] - du[1]*du[1] - du[2]*du[2] - du[3]*du[3]; ~%"),
+  printf(fh, "      const double b = 2.0*(ea*de - avg[0]*du[0] - avg[1]*du[1] - avg[2]*du[2] - avg[3]*du[3]); ~%"),
+  printf(fh, "      const double g0 = (q_avg - q_min)*(ea + ra); ~%"),
+  printf(fh, "      const double sq = sqrt(fmax(b*b - 4.0*a*g0, 0.0)); ~%"),
+  printf(fh, "      const double qq = -0.5*(b + (b >= 0.0 ? sq : -sq)); ~%"),
+  printf(fh, "      const double r1 = qq != 0.0 ? g0/qq : 2.0, r2 = a != 0.0 ? qq/a : 2.0; ~%"),
+  printf(fh, "      const double tr = fmin(r1 > 0.0 ? r1 : 2.0, r2 > 0.0 ? r2 : 2.0); ~%"),
+  printf(fh, "      double ur[5]; ~%"),
+  printf(fh, "      for (int i = 0; i < 5; ++i) ur[i] = avg[i] + tr*du[i]; ~%"),
+  printf(fh, "      // q of a state is known to about eps E: the root passes when q is within 64 eps E of the bound ~%"),
+  printf(fh, "      const double tol = 64.0*DBL_EPSILON*(ur[4] + ur[0]); ~%"),
+  printf(fh, "      const double t = (tr <= 1.0 && sr_euler_q(ur) + tol >= q_min) ? fmax(tr, t1) : t1; ~%"),
+  printf(fh, "      theta = fmin(theta, fmin(t, 1.0)); ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "  if (theta < 1.0) { ~%"),
+  for i : 1 thru 5 do
+    printf(fh, "    for (int i = 1; i < ~a; ++i) ~a[i] *= theta; ~%", NC, srFlds[i]),
+  printf(fh, "    flag |= 2; ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "  return flag; ~%"),
+  printf(fh, "} ~%")
+)$

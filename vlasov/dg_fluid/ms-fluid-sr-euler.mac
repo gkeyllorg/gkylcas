@@ -1,0 +1,67 @@
+load("vlasov/dg_fluid/fluid-sr-euler.mac")$
+load(stringproc)$
+/* This script generates the kernels of the DG special relativistic Euler equations, p = 1 (see
+   fluid-sr-euler.mac), and their header gkyl_sr_euler_kernels.h. The physics (equation of state,
+   primitive recovery, Riemann solvers, rotations) is that of the wave equation object, in
+   moments/zero/gkyl_wv_sr_euler_priv.h, which the header includes. */
+
+/* ...... USER INPUTS........ */
+minCdim : 1$
+maxCdim : 3$
+/* ...... END OF USER INPUTS........ */
+
+clabels : ["x", "y", "z"]$
+deco : "GKYL_CU_DH "$
+
+fhH : openw("~/max-out/gkyl_sr_euler_kernels.h")$
+printf(fhH, "#pragma once ~%")$
+printf(fhH, "#include <math.h> ~%")$
+printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%")$
+printf(fhH, "#include <gkyl_wave_geom.h> ~%")$
+printf(fhH, "#include <gkyl_wv_eqn.h> ~%")$
+printf(fhH, "#include <gkyl_wv_sr_euler_priv.h> ~%")$
+printf(fhH, "#include <gkyl_util.h> ~%")$
+printf(fhH, "EXTERN_C_BEG ~%")$
+printf(fhH, "~%")$
+printf(fhH, "// Largest |lambda| along direction d of a state with velocity component v_d, |v|^2 = v2 and ~%")$
+printf(fhH, "// sound speed squared c2: (|v_d| (1 - c2) + c sqrt((1 - v2)(1 - v_d^2 - c2 v_t^2)))/(1 - v2 c2), ~%")$
+printf(fhH, "// with 1 - v2 floored at 0 and the result capped at the speed of light. ~%")$
+printf(fhH, "GKYL_CU_DH static inline double ~%")$
+printf(fhH, "sr_euler_max_speed_dir(double vd, double v2, double c2) ~%")$
+printf(fhH, "{ ~%")$
+printf(fhH, "  const double winv2 = fmax(1.0 - v2, 0.0), vt2 = v2 - vd*vd; ~%")$
+printf(fhH, "  const double rad = sqrt(c2*winv2*(winv2 + vt2*(1.0 - c2))); ~%")$
+printf(fhH, "  const double den = (1.0 - c2) + c2*winv2; ~%")$
+printf(fhH, "  return den > 0.0 ? fmin((fabs(vd)*(1.0 - c2) + rad)/den, 1.0) : 1.0; ~%")$
+printf(fhH, "} ~%")$
+printf(fhH, "~%")$
+
+for d : minCdim thru maxCdim do (
+  disp(printf(false, "Creating SR Euler kernels ser ~axp1", d)),
+  suffix : sconcat("_", d, "x_ser_p1"),
+
+  /* Volume term. */
+  fh : openw(sconcat("~/max-out/sr_euler_vol", suffix, ".c")),
+  calcSrEulerVol(fh, sconcat("sr_euler_vol", suffix), d, "ser"),
+  close(fh),
+  printf(fhH, "~adouble sr_euler_vol~a(const double *w, const double *dxv, const double *jacob_pos, const double *prim, const double *fluid, double* GKYL_RESTRICT out); ~%", deco, suffix),
+
+  /* Vertex positivity limiter. */
+  fh : openw(sconcat("~/max-out/fluid_vars_sr_positivity", suffix, ".c")),
+  calcFluidSrPositivity(fh, sconcat("fluid_vars_sr_positivity", suffix), d),
+  close(fh),
+  printf(fhH, "~aint fluid_vars_sr_positivity~a(double eps, double* GKYL_RESTRICT fluid); ~%", deco, suffix),
+
+  /* Surface terms. */
+  for dir : 1 thru d do (
+    fh : openw(sconcat("~/max-out/sr_euler_surf", clabels[dir], suffix, ".c")),
+    calcSrEulerSurf(dir, fh, sconcat("sr_euler_surf", clabels[dir], suffix), d, "ser"),
+    close(fh),
+    printf(fhH, "~adouble sr_euler_surf~a~a(const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_wv_eqn *wv_eqn, 
+    const struct gkyl_wave_cell_geom *geom_l, const struct gkyl_wave_cell_geom *geom_r, 
+    const double *fluid_l, const double *fluid_c, const double *fluid_r, double* GKYL_RESTRICT out); ~%", deco, clabels[dir], suffix)
+  ),
+  printf(fhH, "~%")
+)$
+printf(fhH, "EXTERN_C_END ~%")$
+close(fhH)$
