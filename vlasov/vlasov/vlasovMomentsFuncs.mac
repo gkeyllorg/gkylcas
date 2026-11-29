@@ -22,6 +22,23 @@ volExprTot(totDim) := prod(dxv[i-1], i, 1, totDim)$
 vidx(cdim,vdim) := makelist(i,i,cdim,cdim+vdim-1)$
 dv11 : [dv10, dv11, dv12]$
 
+/* Expansions [p_x, p_y, p_z] of the velocity coordinates in the stored velocity
+   map (vdim*4 layout, blocks named vmap_vx, vmap_vy, vmap_vz in the kernels): the
+   C^1 cubic for tensor bases, the C^0 linear in slots [0],[1] of each block for
+   Serendipity. */
+velMapExpand(basisFun, rep) := block([varsV_p3, bV_p3, bV_lin],
+  if (rep = "cubic") then (
+    [varsV_p3, bV_p3] : loadBasis(basisFun, 1, 3),
+    [doExpand1(vmap_vx, subst(x=vx, copylist(bV_p3))),
+     doExpand1(vmap_vy, subst(x=vy, copylist(bV_p3))),
+     doExpand1(vmap_vz, subst(x=vz, copylist(bV_p3)))]
+  )
+  else (
+    bV_lin : first(loadVelLinearMapBasis()),
+    [doExpand1(vmap_vx, bV_lin[1]), doExpand1(vmap_vy, bV_lin[2]), doExpand1(vmap_vz, bV_lin[3])]
+  )
+)$
+
 /* Number density */
 /* M0 = < f > */
 calcM0(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
@@ -223,11 +240,8 @@ calcM2ij(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep) := block(
   [varsC,bC,varsV,bV,varsP,bP,varsV_p3,bV_p3,NV_p3,vmap_e,fl,M],
 
   [varsC,bC,varsV,bV,varsP,bP] :  loadVlasovBasis(basisFun, cdim, vdim, polyOrder),
-  /* 1D bases for expanding the stored velocity map (vdim*4 layout). */
+  /* Stride of the stored velocity map (vdim*4 layout). */
   [varsV_p3,bV_p3] : loadBasis(basisFun, 1, 3),
-  bV_vx : subst(x=vx, copylist(bV_p3)),
-  bV_vy : subst(x=vy, copylist(bV_p3)),
-  bV_vz : subst(x=vz, copylist(bV_p3)),
   NV_p3 : length(bV_p3),
 
   printf(fh, "GKYL_CU_DH void ~a_M2ij_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
@@ -236,15 +250,8 @@ calcM2ij(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep) := block(
   for i : 1 thru vdim do (
     printf(fh, "  const double *vmap_v~a = &vmap[~a]; ~%", clabels[i], NV_p3*(i-1))
   ),
-  /* The velocity coordinate always comes from the stored velocity map:
-     C^1 cubic (tensor bases) or C^0 linear in slots [0],[1] (Serendipity). */
-  if (rep = "cubic") then (
-    vmap_e : [doExpand1(vmap_vx, bV_vx), doExpand1(vmap_vy, bV_vy), doExpand1(vmap_vz, bV_vz)]
-  )
-  else (
-    loadVelLinearMapBasis(),
-    vmap_e : [doExpand1(vmap_vx, bV_lin_vi[1]), doExpand1(vmap_vy, bV_lin_vi[2]), doExpand1(vmap_vz, bV_lin_vi[3])]
-  ),
+  /* The velocity coordinate always comes from the stored velocity map. */
+  vmap_e : velMapExpand(basisFun, rep),
 
   fl : doExpand1(f, bP),
 
@@ -283,11 +290,8 @@ calcM3ijk(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep) := block(
   [varsC,bC,varsV,bV,varsP,bP,varsV_p3,bV_p3,NV_p3,vmap_e,fl,M],
 
   [varsC,bC,varsV,bV,varsP,bP] :  loadVlasovBasis(basisFun, cdim, vdim, polyOrder),
-  /* 1D bases for expanding the stored velocity map (vdim*4 layout). */
+  /* Stride of the stored velocity map (vdim*4 layout). */
   [varsV_p3,bV_p3] : loadBasis(basisFun, 1, 3),
-  bV_vx : subst(x=vx, copylist(bV_p3)),
-  bV_vy : subst(x=vy, copylist(bV_p3)),
-  bV_vz : subst(x=vz, copylist(bV_p3)),
   NV_p3 : length(bV_p3),
 
   printf(fh, "GKYL_CU_DH void ~a_M3ijk_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
@@ -296,13 +300,8 @@ calcM3ijk(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep) := block(
   for i : 1 thru vdim do (
     printf(fh, "  const double *vmap_v~a = &vmap[~a]; ~%", clabels[i], NV_p3*(i-1))
   ),
-  if (rep = "cubic") then (
-    vmap_e : [doExpand1(vmap_vx, bV_vx), doExpand1(vmap_vy, bV_vy), doExpand1(vmap_vz, bV_vz)]
-  )
-  else (
-    loadVelLinearMapBasis(),
-    vmap_e : [doExpand1(vmap_vx, bV_lin_vi[1]), doExpand1(vmap_vy, bV_lin_vi[2]), doExpand1(vmap_vz, bV_lin_vi[3])]
-  ),
+  /* The velocity coordinate always comes from the stored velocity map. */
+  vmap_e : velMapExpand(basisFun, rep),
 
   fl : doExpand1(f, bP),
 
@@ -341,94 +340,6 @@ calcM3ijk(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep) := block(
 
   printf(fh, "} ~%")
 )$
-
-/* Calculate M0 = <f>, M1i = < dH/dv_i f >, and M2 = < H f > simultaneously */
-/* Takes boolean input for whether Hamiltonian is a function of only velocity space 
-   or a function of the full phase space. */
-calcFiveMoments(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep) := block(
-  [varsC,bC,varsV,bV,varsP,bP,hamil,fl,M],
-
-  [varsC,bC,varsV,bV,varsP,bP] :  loadVlasovBasis(basisFun, cdim, vdim, polyOrder), 
-
-  if (hamil_rep # "phase") then (
-    printf(fh, sconcat("GKYL_CU_DH void ~a_hamil_", hamil_rep, "_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%"), funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse")
-  )
-  else (
-    printf(fh, "GKYL_CU_DH void ~a_hamil_phase_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : doExpand1(hamil, bP)    
-  ),
-  printf(fh, "  double volFact = ~a/~a; ~%", volExpr(cdim, vdim), 2^vdim),
-  vid : vidx(cdim,vdim),
-  for i : 1 thru vdim do (
-    printf(fh, "  double dv1~a = 2.0/dxv[~a]; ~%", i-1, vid[i])
-  ),
-
-  fl : doExpand1(f, bP),
-
-  M0 : calcInnerProdList(varsP, 1, bC, fl),
-  M1i : (M1i : [],
-    for dir : 1 thru vdim do (
-      M1i : append(M1i, calcInnerProdList(varsP, dv11[dir]*diff(hamil,varsV[dir]), bC, fl))
-    ),
-  M1i),
-  M2 : calcInnerProdList(varsP, hamil, bC, fl),
-  
-  clst : [dv10, dv11, dv12, volFact],
-  five_moments : [],
-  five_moments : append(five_moments, volFact*M0),
-  five_moments : append(five_moments, volFact*M1i),
-  five_moments : append(five_moments, volFact*M2),
-  writeCIncrExprsCollect1(out, five_moments, clst),
-  
-  printf(fh, "} ~%")
-)$ 
-
-/* Calculate integrated M0 = <f>, M1i = < dH/dv_i f >, and M2 = < H f > */
-/* Takes boolean input for whether Hamiltonian is a function of only velocity space 
-   or a function of the full phase space. */
-calcIntFiveMoments(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep) := block(
-  [varsC,bC,varsV,bV,varsP,bP,hamil,fl,M],
-
-  [varsC,bC,varsV,bV,varsP,bP] :  loadVlasovBasis(basisFun, cdim, vdim, polyOrder), 
-
-  if (hamil_rep # "phase") then (
-    printf(fh, sconcat("GKYL_CU_DH void ~a_hamil_", hamil_rep, "_int_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%"), funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse")
-  )
-  else (
-    printf(fh, "GKYL_CU_DH void ~a_hamil_phase_int_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : doExpand1(hamil, bP)    
-  ),
-  printf(fh, "  double volFact = ~a*~a; ~%", volExprTot(cdim+vdim), float(1/(2^(cdim+vdim))) ),
-  vid : vidx(cdim,vdim),
-  for i : 1 thru vdim do (
-    printf(fh, "  double dv1~a = 2.0/dxv[~a]; ~%", i-1, vid[i])
-  ),
-
-  fl : doExpand1(f, bP),
-
-  M0 : calcInnerProdList(varsP, 1, [1], fl),
-  M1i : (M1i : [],
-    for dir : 1 thru vdim do (
-      M1i : append(M1i, calcInnerProdList(varsP, dv11[dir]*diff(hamil,varsV[dir]), [1], fl))
-    ),
-  M1i),
-  M2 : calcInnerProdList(varsP, hamil, [1], fl),
-  
-  clst : [dv10, dv11, dv12, volFact],
-  int_five_moments : [],
-  int_five_moments : append(int_five_moments, volFact*M0),
-  int_five_moments : append(int_five_moments, volFact*M1i),
-  int_five_moments : append(int_five_moments, volFact*M2),
-  writeCIncrExprsCollect1(out, int_five_moments, clst),
-  
-  printf(fh, "} ~%")
-)$ 
 
 /* Mass flux (no mass factor) with velocity mapping */
 /* M1i = < 1/J_vi dH/dv_i Jf > where H is the Hamiltonian. 
@@ -486,127 +397,62 @@ calcM1iVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep) := bloc
   printf(fh, "} ~%")
 )$  
 
-/* Calculate M0 = <Jf>, M1i = < (1/J_v,i) dH/dv_i Jf >, and M2 = < H Jf >
-   simultaneously. Jf carries the TOTAL velocity-map Jacobian; the 1/J_v,i on
-   M1i is the Jacobian in the i-th direction only, picked up by the dH/dv_i
-   derivative. Takes boolean input for whether Hamiltonian is a function of only
-   velocity space or a function of the full phase space. */
+/* Calculate the conserved densities M0 = <Jf>, M1i = <p_i Jf> and M2 = <H Jf>
+   simultaneously. Jf carries the TOTAL velocity-map Jacobian and p_i is the
+   velocity coordinate of the stored velocity map, so M1i is the momentum density
+   (the particle flux <dH/dp_i f> is the M1i moment). Takes the representation of
+   the Hamiltonian (velocity-space dense or sparse, or phase space) for M2. */
 calcFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep) := block(
-  [varsC,bC,varsV,bV,varsP,bP,hamil,fl,M],
+  [varsC,bC,varsV,bV,varsP,bP,hamil,vmap_e,fl,M0,M1i,M2],
 
   [varsC,bC,varsV,bV,varsP,bP] :  loadVlasovBasis(basisFun, cdim, vdim, polyOrder), 
-  [bV_vi,NV_1D,jacobNodes,numJacobNodes,jacobNodes_vi,basisNodal_vi] = loadVelJacobianBasis(vlasovPVel(basisFun, polyOrder)), 
 
-  if (hamil_rep # "phase") then (
-    printf(fh, sconcat("GKYL_CU_DH void ~a_hamil_", hamil_rep, "_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%"), funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse")
-  )
-  else (
-    printf(fh, "GKYL_CU_DH void ~a_hamil_phase_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : doExpand1(hamil, bP)    
-  ),
+  printf(fh, sconcat("GKYL_CU_DH void ~a_hamil_", hamil_rep, "_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%"), funcNm, cdim, vdim, basisFun, polyOrder),
+  if (hamil_rep = "phase") then hamil : doExpand1(hamil, bP)
+  else hamil : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse"),
   printf(fh, "  double volFact = ~a/~a; ~%", volExpr(cdim, vdim), 2^vdim),
-  vid : vidx(cdim,vdim),
   for i : 1 thru vdim do (
-    printf(fh, "  double dv1~a = 2.0/dxv[~a]; ~%", i-1, vid[i]), 
-    printf(fh, "  const double *jacob_v~a = &jacob_vel[~a]; ~%", clabels[i], numJacobNodes*(i-1)) ,
-    if (rep = "linear") then printf(fh, "  const double jacob_v~a_inv = 1.0/jacob_v~a[0]; ~%", clabels[i], clabels[i])
+    printf(fh, "  const double *vmap_v~a = &vmap[~a]; ~%", clabels[i], 4*(i-1))
   ),
+  vmap_e : velMapExpand(basisFun, rep),
 
   fl : doExpand1(f, bP),
 
   M0 : calcInnerProdList(varsP, 1, bC, fl),
-  M1i : (M1i : [],
-    for dir : 1 thru vdim do (
-      if (rep = "cubic") then (
-        fl_v : evAtNodes(fl,jacobNodes,[varsV[dir]]), 
-        jacob_vi : jacobNodes_vi[dir], 
-        basisNodal : basisNodal_vi[dir], 
-        fl_v_ne : 0, 
-        for i : 1 thru numJacobNodes do (
-          fl_v_ne : fl_v_ne + fl_v[i]/jacob_vi[i]*basisNodal[i]
-        )
-      )
-      else (
-        /* C^0 linear map: constant Jacobian, exact scalar multiplication. */
-        fl_v_ne : jacobConstInv_vi[dir]*fl
-      ), 
-      M1i : append(M1i, calcInnerProdList(varsP, dv11[dir]*diff(hamil,varsV[dir]), bC, fl_v_ne))
-    ),
-  M1i),
+  M1i : apply(append, makelist(calcInnerProdList(varsP, vmap_e[d], bC, fl), d, 1, vdim)),
   M2 : calcInnerProdList(varsP, hamil, bC, fl),
-  
-  clst : [jacob_vx[0], jacob_vx[1], jacob_vx[2], jacob_vx[3], jacob_vy[0], jacob_vy[1], jacob_vy[2], jacob_vy[3], jacob_vz[0], jacob_vz[1], jacob_vz[2], jacob_vz[3], jacob_vx_inv, jacob_vy_inv, jacob_vz_inv, dv10, dv11, dv12, volFact],
-  five_moments : [],
-  five_moments : append(five_moments, volFact*M0),
-  five_moments : append(five_moments, volFact*M1i),
-  five_moments : append(five_moments, volFact*M2),
-  writeCIncrExprsCollect1(out, five_moments, clst),
-  
+
+  writeCIncrExprsCollect1(out, volFact*append(M0, M1i, M2), [volFact]),
+
   printf(fh, "} ~%")
 )$ 
 
-/* Calculate integrated M0 = <Jf>, M1i = < (1/J_v,i) dH/dv_i Jf >, and
-   M2 = < H Jf > simultaneously. Jf carries the TOTAL velocity-map Jacobian; the
-   1/J_v,i on M1i is the Jacobian in the i-th direction only, picked up by the
-   dH/dv_i derivative. Takes boolean input for whether Hamiltonian is a function
-   of only velocity space or a function of the full phase space. */
+/* Calculate the integrated conserved quantities M0 = <Jf>, M1i = <p_i Jf> and
+   M2 = <H Jf> simultaneously (see calcFiveMomentsVmap). */
 calcIntFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep) := block(
-  [varsC,bC,varsV,bV,varsP,bP,hamil,fl,M],
+  [varsC,bC,varsV,bV,varsP,bP,hamil,vmap_e,fl,M0,M1i,M2],
 
   [varsC,bC,varsV,bV,varsP,bP] :  loadVlasovBasis(basisFun, cdim, vdim, polyOrder), 
-  [bV_vi,NV_1D,jacobNodes,numJacobNodes,jacobNodes_vi,basisNodal_vi] = loadVelJacobianBasis(vlasovPVel(basisFun, polyOrder)), 
 
-  if (hamil_rep # "phase") then (
-    printf(fh, sconcat("GKYL_CU_DH void ~a_hamil_", hamil_rep, "_int_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%"), funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse")
-  )
-  else (
-    printf(fh, "GKYL_CU_DH void ~a_hamil_phase_int_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
-    const double *jacob_vel, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, cdim, vdim, basisFun, polyOrder),
-    hamil : doExpand1(hamil, bP)    
-  ),
+  printf(fh, sconcat("GKYL_CU_DH void ~a_hamil_", hamil_rep, "_int_five_moments_~ax~av_~a_p~a(const double *w, const double *dxv, const int *idx, 
+    const double *vmap, const double *hamil, const double *f, double* GKYL_RESTRICT out) ~%{ ~%"), funcNm, cdim, vdim, basisFun, polyOrder),
+  if (hamil_rep = "phase") then hamil : doExpand1(hamil, bP)
+  else hamil : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse"),
   printf(fh, "  double volFact = ~a*~a; ~%", volExprTot(cdim+vdim), float(1/(2^(cdim+vdim))) ),
-  vid : vidx(cdim,vdim),
   for i : 1 thru vdim do (
-    printf(fh, "  double dv1~a = 2.0/dxv[~a]; ~%", i-1, vid[i]),
-    printf(fh, "  const double *jacob_v~a = &jacob_vel[~a]; ~%", clabels[i], numJacobNodes*(i-1)) ,
-    if (rep = "linear") then printf(fh, "  const double jacob_v~a_inv = 1.0/jacob_v~a[0]; ~%", clabels[i], clabels[i])
+    printf(fh, "  const double *vmap_v~a = &vmap[~a]; ~%", clabels[i], 4*(i-1))
   ),
+  vmap_e : velMapExpand(basisFun, rep),
 
   fl : doExpand1(f, bP),
 
   M0 : calcInnerProdList(varsP, 1, [1], fl),
-  M1i : (M1i : [],
-    for dir : 1 thru vdim do (
-      if (rep = "cubic") then (
-        fl_v : evAtNodes(fl,jacobNodes,[varsV[dir]]), 
-        jacob_vi : jacobNodes_vi[dir], 
-        basisNodal : basisNodal_vi[dir], 
-        fl_v_ne : 0, 
-        for i : 1 thru numJacobNodes do (
-          fl_v_ne : fl_v_ne + fl_v[i]/jacob_vi[i]*basisNodal[i]
-        )
-      )
-      else (
-        /* C^0 linear map: constant Jacobian, exact scalar multiplication. */
-        fl_v_ne : jacobConstInv_vi[dir]*fl
-      ), 
-      M1i : append(M1i, calcInnerProdList(varsP, dv11[dir]*diff(hamil,varsV[dir]), [1], fl_v_ne))
-    ),
-  M1i),
+  M1i : apply(append, makelist(calcInnerProdList(varsP, vmap_e[d], [1], fl), d, 1, vdim)),
   M2 : calcInnerProdList(varsP, hamil, [1], fl),
-  
-  clst : [jacob_vx[0], jacob_vx[1], jacob_vx[2], jacob_vx[3], jacob_vy[0], jacob_vy[1], jacob_vy[2], jacob_vy[3], jacob_vz[0], jacob_vz[1], jacob_vz[2], jacob_vz[3], jacob_vx_inv, jacob_vy_inv, jacob_vz_inv, dv10, dv11, dv12, volFact],
-  int_five_moments : [],
-  int_five_moments : append(int_five_moments, volFact*M0),
-  int_five_moments : append(int_five_moments, volFact*M1i),
-  int_five_moments : append(int_five_moments, volFact*M2),
-  writeCIncrExprsCollect1(out, int_five_moments, clst),
-  
+
+  writeCIncrExprsCollect1(out, volFact*append(M0, M1i, M2), [volFact]),
+
   printf(fh, "} ~%")
 )$ 
 
