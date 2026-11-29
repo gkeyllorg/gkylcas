@@ -235,14 +235,15 @@ calcSrEulerSurf(dir, fh, funcNm, cdim, basisFun) := block(
 )$
 
 /* Vertex positivity limiter: fluid_vars_sr_positivity_<c>x_ser_p1(eps, fluid). The q step uses the
-   concavity of q along U(t) = U_avg + t (U_v - U_avg): the chord from (0, q_avg) to (1, q_v) lies
-   below q, so its crossing t0 of eps q_avg is safe, and so is the crossing t1 >= t0 of the chord
-   from (t0, q(t0)) to (1, q_v) (regula falsi from below). Each vertex that violates the bound gets
-   the exact crossing, the root of the quadratic (E(t) - eps q_avg)^2 = D(t)^2 + |S(t)|^2, when q
-   passes the bound there, and t1 otherwise (the quadratic is a difference of large squares in
-   ultra-relativistic cells); the slopes are scaled by the smallest. Returns -1 (inadmissible cell
-   average: nothing done), or the sum of 1 (D slopes scaled) and 2 (all slopes scaled for q), 0
-   when untouched. */
+   concavity of q along U(t) = U_avg + t (U_v - U_avg): the chord from (0, q_avg) to (t, q(t)) lies
+   below q on [0, t], so its crossing of eps q_avg is safe for any t. Each vertex that violates the
+   bound takes the root of the quadratic (E(t) - eps q_avg)^2 = D(t)^2 + |S(t)|^2, clamped to
+   [t0, 1] (t0 the crossing of the chord to the vertex), shrunk by the chord to it. That is the
+   exact crossing where the root is accurate, and safe where it is not (the quadratic is a
+   difference of large squares in ultra-relativistic cells); the result is continuous in the state,
+   so round-off cannot switch between two answers. The slopes are scaled by the smallest. Returns
+   -1 (inadmissible cell average: nothing done), or the sum of 1 (D slopes scaled) and 2 (all
+   slopes scaled for q), 0 when untouched. */
 calcFluidSrPositivity(fh, funcNm, cdim) := block(
   [varsC, bC, NC, verts, NV, k, i, j, e, sub],
 
@@ -293,20 +294,19 @@ calcFluidSrPositivity(fh, funcNm, cdim) := block(
   printf(fh, "    flag |= 1; ~%"),
   printf(fh, "  } ~%"),
   printf(fh, " ~%"),
-  printf(fh, "  // (2) q: scale all slopes so that q(U_v) >= eps q_avg, by regula falsi from below. ~%"),
+  printf(fh, "  // (2) q: scale all slopes so that q(U_v) >= eps q_avg. Along the segment from the cell average ~%"),
+  printf(fh, "  // to a vertex with q_v < q_min, q is concave, so t0 = (q_avg - q_min)/(q_avg - q_v) (the chord to ~%"),
+  printf(fh, "  // the vertex) is safe. The exact crossing is the smallest root in (0, 1] of ~%"),
+  printf(fh, "  // (E(t) - q_min)^2 - D(t)^2 - |S(t)|^2, E = tau + D. The root, clamped to [t0, 1], is shrunk by ~%"),
+  printf(fh, "  // the chord from the cell average to it, which is safe by the same concavity, never falls below ~%"),
+  printf(fh, "  // t0 and leaves the root unchanged where q passes the bound there: theta is continuous in the ~%"),
+  printf(fh, "  // state, also where the quadratic loses digits (ultra-relativistic cells). ~%"),
   printf(fh, "  const double q_min = eps*q_avg; ~%"),
   printf(fh, "  theta = 1.0; ~%"),
   printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NV),
   printf(fh, "    const double q_v = sr_euler_q(vert[k]); ~%"),
   printf(fh, "    if (q_v < q_min) { ~%"),
   printf(fh, "      const double t0 = (q_avg - q_min)/(q_avg - q_v); ~%"),
-  printf(fh, "      double u0[5]; ~%"),
-  printf(fh, "      for (int i = 0; i < 5; ++i) u0[i] = avg[i] + t0*(vert[k][i] - avg[i]); ~%"),
-  printf(fh, "      const double q0 = sr_euler_q(u0); ~%"),
-  printf(fh, "      const double t1 = fmax(t0 + (1.0 - t0)*(q0 - q_min)/(q0 - q_v), t0); ~%"),
-  printf(fh, "      // Exact crossing: the smallest root in (0, 1] of (E(t) - q_min)^2 - D(t)^2 - |S(t)|^2, ~%"),
-  printf(fh, "      // E = tau + D, kept when q passes the bound there (the quadratic loses digits in ~%"),
-  printf(fh, "      // ultra-relativistic cells, where t1 is taken). ~%"),
   printf(fh, "      double du[5]; ~%"),
   printf(fh, "      for (int i = 0; i < 5; ++i) du[i] = vert[k][i] - avg[i]; ~%"),
   printf(fh, "      const double de = du[4] + du[0], ea = avg[4] + avg[0] - q_min; ~%"),
@@ -318,12 +318,11 @@ calcFluidSrPositivity(fh, funcNm, cdim) := block(
   printf(fh, "      const double qq = -0.5*(b + (b >= 0.0 ? sq : -sq)); ~%"),
   printf(fh, "      const double r1 = qq != 0.0 ? g0/qq : 2.0, r2 = a != 0.0 ? qq/a : 2.0; ~%"),
   printf(fh, "      const double tr = fmin(r1 > 0.0 ? r1 : 2.0, r2 > 0.0 ? r2 : 2.0); ~%"),
-  printf(fh, "      double ur[5]; ~%"),
-  printf(fh, "      for (int i = 0; i < 5; ++i) ur[i] = avg[i] + tr*du[i]; ~%"),
-  printf(fh, "      // q of a state is known to about eps E: the root passes when q is within 64 eps E of the bound ~%"),
-  printf(fh, "      const double tol = 64.0*DBL_EPSILON*(ur[4] + ur[0]); ~%"),
-  printf(fh, "      const double t = (tr <= 1.0 && sr_euler_q(ur) + tol >= q_min) ? fmax(tr, t1) : t1; ~%"),
-  printf(fh, "      theta = fmin(theta, fmin(t, 1.0)); ~%"),
+  printf(fh, "      const double tc = fmin(fmax(tr, t0), 1.0); ~%"),
+  printf(fh, "      double uc[5]; ~%"),
+  printf(fh, "      for (int i = 0; i < 5; ++i) uc[i] = avg[i] + tc*du[i]; ~%"),
+  printf(fh, "      const double t = tc*(q_avg - q_min)/fmax(q_avg - sr_euler_q(uc), q_avg - q_min); ~%"),
+  printf(fh, "      theta = fmin(theta, t); ~%"),
   printf(fh, "    } ~%"),
   printf(fh, "  } ~%"),
   printf(fh, "  if (theta < 1.0) { ~%"),
