@@ -91,10 +91,10 @@ maxCdim_gkhyb : 3$
 vDims_gkhyb : [[1,2], [2], [2]]$  /* Vdim for each of Cdim. */
 
 /* ...... END OF USER INPUTS........ */
-bNameHyb   : ["hyb", "gkhyb"]$
-minCdimHyb : [minCdim_hyb, minCdim_gkhyb]$
-maxCdimHyb : [maxCdim_hyb, maxCdim_gkhyb]$
-vDims      : [vDims_hyb, vDims_gkhyb]$
+bNameHyb   : ["tenhyb", "serhyb", "gkhyb"]$
+minCdimHyb : [minCdim_hyb, minCdim_hyb, minCdim_gkhyb]$
+maxCdimHyb : [maxCdim_hyb, maxCdim_hyb, maxCdim_gkhyb]$
+vDims      : [vDims_hyb, vDims_hyb, vDims_gkhyb]$
 
 /* Generate the hybrid basis kernels. */
 polyOrder : 1$
@@ -129,4 +129,4 @@ for bInd : 1 thru length(bNameHyb) do (
     )
   )
 )$
-disp(printf(false,sconcat("Done with hyb and gkhyb")))$
+disp(printf(false,sconcat("Done with tenhyb, serhyb and gkhyb")))$

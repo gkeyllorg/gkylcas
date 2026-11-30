@@ -45,10 +45,10 @@ minVdim      : [minVdim_Ser, minVdim_Tensor]$
 maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
 maxVdim      : [maxVdim_Ser, maxVdim_Tensor]$
 
-bNameHyb   : ["hyb", "gkhyb"]$
-minCdimHyb : [minCdim_hyb, minCdim_gkhyb]$
-maxCdimHyb : [maxCdim_hyb, maxCdim_gkhyb]$
-vDims      : [vDims_hyb, vDims_gkhyb]$
+bNameHyb   : ["tenhyb", "serhyb", "gkhyb"]$
+minCdimHyb : [minCdim_hyb, minCdim_hyb, minCdim_gkhyb]$
+maxCdimHyb : [maxCdim_hyb, maxCdim_hyb, maxCdim_gkhyb]$
+vDims      : [vDims_hyb, vDims_hyb, vDims_gkhyb]$
 
 printPrototype(deco, ci, vi, bStr, pi) := block([si],
   printf(fh, "~avoid binop_cross_mul_~ad_~ad_~a_p~a(const double *f, const double *g, double *fg); ~%", deco, ci, ci+vi, bStr, pi),

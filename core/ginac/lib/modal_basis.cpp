@@ -7,6 +7,7 @@
 #include "gkhyb_mono.h"
 #include "gkhyb_vel_mono.h"
 #include "tenhyb_mono.h"
+#include "serhyb_mono.h"
 #include <modal_basis.h>
 
 // Serendipity basis function monomial list for each dimension: mo_list[ndim].ev[polyOrder]
@@ -70,6 +71,16 @@ static struct { GiNaC::lst (*ev[4])(const std::vector<GiNaC::symbol>&);
   {NULL, tenhyb_3x1v_p1, tenhyb_3x2v_p1, tenhyb_3x3v_p1},
 };
 
+// Serendipity hybrid basis function monomial list (p=1 tensor in
+// configuration space x p=2 Serendipity in velocity space): mo_list[cdim].ev[vdim]
+static struct { GiNaC::lst (*ev[4])(const std::vector<GiNaC::symbol>&);
+} serhyb_mo_list[] = {
+  {NULL, NULL, NULL, NULL}, // No 0x basis functions
+  {NULL, serhyb_1x1v_p1, serhyb_1x2v_p1, serhyb_1x3v_p1},
+  {NULL, serhyb_2x1v_p1, serhyb_2x2v_p1, serhyb_2x3v_p1},
+  {NULL, serhyb_3x1v_p1, serhyb_3x2v_p1, serhyb_3x3v_p1},
+};
+
 Gkyl::ModalBasis::ModalBasis(ModalBasisType type, int ndim, int vdim, const std::vector<GiNaC::symbol>& invars, int polyOrder)
 : ndim(ndim), vdim(vdim), polyOrder(polyOrder)
 {
@@ -111,6 +122,13 @@ Gkyl::ModalBasis::ModalBasis(ModalBasisType type, int ndim, int vdim, const std:
     int cdim = ndim-vdim;
     assert(tenhyb_mo_list[cdim].ev[vdim] != NULL);
     bc = gsOrthoNorm(tenhyb_mo_list[cdim].ev[vdim](vars));
+  }
+  else if (type == Gkyl::MODAL_SERHYB) {
+    assert(vdim > 0 && vdim < ndim);
+    assert(polyOrder == 1);
+    int cdim = ndim-vdim;
+    assert(serhyb_mo_list[cdim].ev[vdim] != NULL);
+    bc = gsOrthoNorm(serhyb_mo_list[cdim].ev[vdim](vars));
   }
 }
 

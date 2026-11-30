@@ -55,10 +55,12 @@ for cd : minCdim_Hyb thru maxCdim_Hyb do (
     close(fh)
   ),
   for vd in vlasovVdims[cd] do (
-    fh : openw(sconcat(outDir, "array_average_", cd, "x", vd, "v_hyb.c")),
-    printf(fh, "#include <gkyl_array_average_kernels.h>~%~%"),
-    genArrayAverageKernels(fh, fhHeader, cd, vd, "hyb", 1),
-    close(fh)
+    for bHyb in ["tenhyb", "serhyb"] do (
+      fh : openw(sconcat(outDir, "array_average_", cd, "x", vd, "v_", bHyb, ".c")),
+      printf(fh, "#include <gkyl_array_average_kernels.h>~%~%"),
+      genArrayAverageKernels(fh, fhHeader, cd, vd, bHyb, 1),
+      close(fh)
+    )
   ),
   if cd <= maxCdim_SerPhase then (
     for vd in unique(append(gkVdims[cd], vlasovVdims[cd])) do (

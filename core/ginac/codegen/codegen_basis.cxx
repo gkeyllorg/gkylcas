@@ -20,6 +20,8 @@ get_basis_name(Gkyl::ModalBasisType type)
     bn = "gkhyb";
   else if (type == Gkyl::MODAL_TENHYB)
     bn = "tenhyb";
+  else if (type == Gkyl::MODAL_SERHYB)
+    bn = "serhyb";
   else if (type == Gkyl::MODAL_GKHYB_VEL)
     bn = "gkhyb_vel";
 
@@ -551,8 +553,10 @@ gen_hyb_basis()
   header << "EXTERN_C_END" << std::endl;
 }
 
+// Generate the kernels of a Vlasov hybrid basis (p=1 in configuration space
+// x p=2 in velocity space): type is MODAL_TENHYB or MODAL_SERHYB.
 void
-gen_tenhyb_basis()
+gen_vlasov_hyb_basis(Gkyl::ModalBasisType type)
 {
   // compute time-stamp
   char buff[70];
@@ -563,20 +567,23 @@ gen_tenhyb_basis()
   symbol z0("z0"), z1("z1"), z2("z2"), z3("z3"), z4("z4"), z5("z5");
   std::vector<symbol> vars { z0, z1, z2, z3, z4, z5 };
 
-  std::ofstream header("kernels/basis/gkyl_basis_tenhyb_kernels.h", std::ofstream::out);
+  std::string bn = get_basis_name(type);
+  std::string hname = "gkyl_basis_" + bn + "_kernels.h";
+
+  std::ofstream header("kernels/basis/" + hname, std::ofstream::out);
   header << "// " << buff << std::endl;
   header << "#pragma once" << std::endl;
   header << "#include <gkyl_util.h>" << std::endl;
   header << "EXTERN_C_BEG" << std::endl;
 
-  std::ofstream eval_file("kernels/basis/basis_eval_tenhyb.c", std::ofstream::out);
-  std::ofstream flip_file("kernels/basis/basis_flip_sign_tenhyb.c", std::ofstream::out);
+  std::ofstream eval_file("kernels/basis/basis_eval_" + bn + ".c", std::ofstream::out);
+  std::ofstream flip_file("kernels/basis/basis_flip_sign_" + bn + ".c", std::ofstream::out);
 
   eval_file << "// " << buff << std::endl;
-  eval_file << "#include <gkyl_basis_tenhyb_kernels.h>" << std::endl;
+  eval_file << "#include <" << hname << ">" << std::endl;
 
   flip_file << "// " << buff << std::endl;
-  flip_file << "#include <gkyl_basis_tenhyb_kernels.h>" << std::endl;
+  flip_file << "#include <" << hname << ">" << std::endl;
 
   // All dim combinations needed when one accounts for surface
   // evaluation, and sims that are only kinetic in 1 v-space dir.
@@ -585,24 +592,24 @@ gen_tenhyb_basis()
       int dim = cd+vd;
       int p = 1;
       std::cout << cd << "x"<< vd << "vp" << p << " ";
-      Gkyl::ModalBasis mbasis(Gkyl::MODAL_TENHYB, dim, vd, vars, p);
+      Gkyl::ModalBasis mbasis(type, dim, vd, vars, p);
 
       // generate eval method
-      gen_eval(Gkyl::MODAL_TENHYB, header, eval_file, mbasis);
+      gen_eval(type, header, eval_file, mbasis);
       // generate eval_expand method
-      gen_eval_expand(Gkyl::MODAL_TENHYB, header, eval_file, mbasis);
-      gen_eval_grad_expand(Gkyl::MODAL_TENHYB, header, eval_file, mbasis);
+      gen_eval_expand(type, header, eval_file, mbasis);
+      gen_eval_grad_expand(type, header, eval_file, mbasis);
       // generate flip_sign methods
-      gen_flip_odd_sign(Gkyl::MODAL_TENHYB, header, flip_file, mbasis);
-      gen_flip_even_sign(Gkyl::MODAL_TENHYB, header, flip_file, mbasis);
+      gen_flip_odd_sign(type, header, flip_file, mbasis);
+      gen_flip_even_sign(type, header, flip_file, mbasis);
       // generate node_coords
-      gen_node_coords(Gkyl::MODAL_TENHYB, header, flip_file, mbasis);
+      gen_node_coords(type, header, flip_file, mbasis);
       // generate nodal to modal
-      gen_nodal_to_modal(Gkyl::MODAL_TENHYB, header, flip_file, mbasis);
+      gen_nodal_to_modal(type, header, flip_file, mbasis);
       // generate Gauss-Legendre quadrature nodal to modal
-      gen_quad_to_modal(Gkyl::MODAL_TENHYB, header, flip_file, mbasis);
+      gen_quad_to_modal(type, header, flip_file, mbasis);
       // generate modal to Gauss-Legendre quadrature nodal
-      gen_modal_to_quad(Gkyl::MODAL_TENHYB, header, flip_file, mbasis);
+      gen_modal_to_quad(type, header, flip_file, mbasis);
       std::cout << std::endl;
     }
   }
@@ -797,10 +804,9 @@ main(int argc, char **argv)
   tm = gkyl_time_diff_now_sec(tstart);
   std::cout << "Generating of modal tensor basis took " << tm << " seconds" << std::endl;
 
-  // The old Serendipity-flavored hybrid ("hyb") outputs are RETIRED: the C
-  // hybrid basis (gkyl_cart_modal_hybrid) is now the TENSOR hybrid, whose
-  // kernels are the "tenhyb" outputs renamed _tenhyb_ -> _hyb_ on adoption
-  // (the declarations in gkyl_basis_hyb_kernels.h are unchanged by this).
+  // The old additive Serendipity-flavored hybrid ("hyb") outputs are
+  // retired: the Vlasov hybrids are "tenhyb" (tensor p=2 velocity) and
+  // "serhyb" (Serendipity p=2 velocity), generated below.
   // gen_hyb_basis();
 
   tstart = gkyl_wall_clock();
@@ -809,9 +815,14 @@ main(int argc, char **argv)
   std::cout << "Generating of modal gk hybrid basis took " << tm << " seconds" << std::endl;
 
   tstart = gkyl_wall_clock();
-  gen_tenhyb_basis();
+  gen_vlasov_hyb_basis(Gkyl::MODAL_TENHYB);
   tm = gkyl_time_diff_now_sec(tstart);
   std::cout << "Generating of modal tensor hybrid basis took " << tm << " seconds" << std::endl;
+
+  tstart = gkyl_wall_clock();
+  gen_vlasov_hyb_basis(Gkyl::MODAL_SERHYB);
+  tm = gkyl_time_diff_now_sec(tstart);
+  std::cout << "Generating of modal Serendipity hybrid basis took " << tm << " seconds" << std::endl;
 
   tstart = gkyl_wall_clock();
   gen_gkhyb_vel_basis();

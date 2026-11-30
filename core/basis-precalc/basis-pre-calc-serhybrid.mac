@@ -1,0 +1,73 @@
+/*
+   Generate hybrid basis that are p=1 in configuration space,
+   and Serendipity p=2 in velocity space (the Serendipity hybrid).
+   The functions are those of the tensor hybrid (basis-pre-calc-tensorhybrid.mac)
+   with at most one squared velocity, in the same order.
+*/
+
+load("core/basis-precalc/basis-pre-calc.mac");
+
+makevarsC(cdim) := block([vars],
+  vars : [x,y,z,vx,vy,vz],
+  return(makelist(vars[i],i,cdim))
+)$
+makevarsV(vdim) := block([vars],
+  vars : [x,y,z,vx,vy,vz],
+  makelist(vars[3+i],i,vdim)
+)$
+makevarsP(cdim,vdim) := block([vars],
+  vars : [x,y,z,vx,vy,vz],
+  append(makelist(vars[i],i,cdim), makelist(vars[i],i,4,3+vdim))
+)$
+
+/* Compute list of monomials */
+calcSerHybMonoList(cdim, vdim) := block(
+  [varsC, varsV, varsP, bC, bV, bPs, bP, basis3x3vp2],
+  varsC : makevarsC(cdim),
+  varsV : makevarsV(vdim),
+  varsP : makevarsP(cdim,vdim),
+
+  bC : makeTensorBasis(varsC, 1),
+  bV : makeSerendipBasis(varsV, 2),
+  bPs : listify(cartesian_product(setify(bC),setify(bV))),
+  bP : makelist(prod(bPs[i][j],j,1,length(bPs[i])),i,1,length(bPs)),
+  /* Order the monomials as in 6D tensor p2, as the tensor hybrid does. */
+  basis3x3vp2 : makeTensorBasis(makevarsP(3,3), 2),
+  placeMonoBefore(m1,m2) := block([m1idx,m2idx],
+    m1idx : sublist_indices(basis3x3vp2,lambda([m], m=m1))[1],
+    m2idx : sublist_indices(basis3x3vp2,lambda([m], m=m2))[1],
+    return (m1idx < m2idx)
+  ),
+  bP : sort(bP, 'placeMonoBefore),
+
+  return (bP)
+)$
+
+/* Compute and write hybrid basis to file */
+writeSerHybBasisToFile(cdim, vdim, fname) := block(
+  [varsC, varsP, basisC, basisP, bC],
+  varsC : makevarsC(cdim),
+  varsP : makevarsP(cdim,vdim),
+
+  bC : makeTensorBasis(varsC, 1),
+  basisC : [ gsOrthoNorm(varsC, bC) ],
+  basisP : [ gsOrthoNorm(varsP, calcSerHybMonoList(cdim, vdim)) ],
+  save(fname, varsC, varsP, basisC, basisP)
+)$
+
+/* Generate hybrid basis files. Every combination to account for
+   surface evaluations and sims that are kinetic in 1v only. */
+for c : 1 thru 3 do (
+  for v : 1 thru 3 do (
+    writeSerHybBasisToFile(c, v, sconcat("~/max-out/basisSerHybrid",c,"x",v,"v.lisp"))
+  )
+)$
+
+/* Monomial lists used by GINAC (lib/serhyb_mono.cpp). */
+fh : openw("~/max-out/mono-list-serhyb")$
+for c : 1 thru 3 do (
+  for v : 1 thru 3 do (
+    printf(fh, "~a~%", calcSerHybMonoList(c, v))
+  )
+)$
+close(fh)$

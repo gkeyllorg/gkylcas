@@ -40,14 +40,13 @@ maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
 minDim       : [minDim_Ser, minDim_Tensor]$
 maxDim       : [maxDim_Ser, maxDim_Tensor]$
 
-/* NOTE: the old Serendipity-flavored "hyb" outputs are RETIRED: the C
-   hybrid basis (gkyl_cart_modal_hybrid) is now the TENSOR hybrid, whose
-   kernels are the "tenhyb" outputs renamed _tenhyb_ -> _hyb_ on adoption
-   (the declarations in gkyl_basis_hyb_kernels.h are unchanged by this). */
-bNameHyb   : ["gkhyb","tenhyb"]$
-minCdimHyb : [minCdim_gkhyb, minCdim_hyb]$
-maxCdimHyb : [maxCdim_gkhyb, maxCdim_hyb]$
-vDims      : [vDims_gkhyb, vDims_hyb]$
+/* "tenhyb" is the tensor hybrid (p=1 conf x tensor p=2 vel) and "serhyb"
+   the Serendipity hybrid (p=1 conf x Ser p=2 vel); the old additive "hyb"
+   outputs are retired. */
+bNameHyb   : ["gkhyb","tenhyb","serhyb"]$
+minCdimHyb : [minCdim_gkhyb, minCdim_hyb, minCdim_hyb]$
+maxCdimHyb : [maxCdim_gkhyb, maxCdim_hyb, maxCdim_hyb]$
+vDims      : [vDims_gkhyb, vDims_hyb, vDims_hyb]$
 
 bNameHybVel : ["gkhyb_vel"]$
 vDimsHybVel : [vDims_gkhyb_vel]$

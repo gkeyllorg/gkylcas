@@ -331,6 +331,33 @@ loadTensorHybridBasis(basisType, cdim, vdim) := block(
   return([varsC, bC, varsP,bP])
 )$
 
+loadSerHybridBasis(cdim, vdim) := block(
+  [varsC,basisC,varsP,basisP,bC,bP],
+  /* Load phase-space basis for the Serendipity hybrid: p=1 in configuration
+     space x Serendipity p=2 in velocity space. Its functions are the tensor
+     hybrid's with at most one squared velocity, in the same order. */
+  kill(varsC, varsP, basisC, basisP),
+
+  if (vdim>0 and cdim>0) then (
+    load(sconcat("core/basis-precalc/basisSerHybrid", cdim, "x", vdim, "v", ".lisp")),
+    bP : copylist(basisP[1]), varsP : copylist(varsP),
+    bC : copylist(basisC[1]), varsC : copylist(varsC)
+
+  ) else if (vdim=0 and cdim>0) then (
+    load(sconcat("core/basis-precalc/basisSer", cdim, "x", ".lisp")),
+    bC : copylist(basisC[1]),  varsC : copylist(varsC),
+    bP : bC,  varsP : varsC
+
+  ) else if (vdim>0 and cdim=0) then (
+    load(sconcat("core/basis-precalc/basisSer", vdim, "x", ".lisp")),
+    bP    : subst([x=vx,y=vy,z=vz],copylist(basisC[2])),
+    varsP : subst([x=vx,y=vy,z=vz],copylist(varsC)),
+    bC : [],  varsC : []
+  ),
+
+  return([varsC, bC, varsP, bP])
+)$
+
 loadPhaseBasis(basisType, cdim, vdim, pOrder) := block(
   [modNm,varsC,basisC,varsP,basisP,bC,bP,btype,p],
   /* Load phase-space basis. Some complication below is due to the fact
@@ -338,7 +365,8 @@ loadPhaseBasis(basisType, cdim, vdim, pOrder) := block(
   btype : basisType,
   if basisType="ser" then btype : "Ser"
   elseif basisType="tensor" then btype : "Tensor"
-  elseif basisType="hyb" then btype : "TensorHybrid",
+  elseif basisType="hyb" or basisType="tenhyb" then btype : "TensorHybrid"
+  elseif basisType="serhyb" then btype : "SerHybrid",
 
   kill(varsC, varsP, basisC, basisP),
   if vdim>0 then (
@@ -377,7 +405,7 @@ loadPhaseBasis(basisType, cdim, vdim, pOrder) := block(
          Compare against the REMAPPED type: the literal "hyb" never matched
          here, which silently gave p=1 velocity bases to the LBO diffusion
          face recoveries and made their equation systems rank-deficient. */
-      if btype = "TensorHybrid" then p : 2 else p : pOrder,
+      if btype = "TensorHybrid" or btype = "SerHybrid" then p : 2 else p : pOrder,
       bP    : subst([x=vx,y=vy,z=vz],copylist(basisC[p])),
       varsP : subst([x=vx,y=vy,z=vz],copylist(varsC)),
       bC : [],  varsC : []
@@ -541,10 +569,11 @@ basisFromVars(basisType, varsIn, pOrder) := block(
      loadPhaseBasis; the Serendipity-flavored "Hybrid" basis is retired. */
   elseif basisType="hyb" then btype : "TensorHybrid"
   elseif basisType="gkhyb" then btype : "GkHybrid"
-  elseif basisType="tenhyb" then btype : "TensorHybrid",
+  elseif basisType="tenhyb" then btype : "TensorHybrid"
+  elseif basisType="serhyb" then btype : "SerHybrid",
 
   dimIn : length(varsIn),
-  if btype="Hybrid" or btype="GkHybrid" or btype="TensorHybrid" then (
+  if btype="Hybrid" or btype="GkHybrid" or btype="TensorHybrid" or btype="SerHybrid" then (
     vdim : length(sublist(varsIn,lambda([var],charat(string(var),1)="v" or var=vpar or var=mu))),
     cdim : dimIn - vdim
   ),
@@ -558,6 +587,8 @@ basisFromVars(basisType, varsIn, pOrder) := block(
     [varsc,bc,vars,basis] : loadPhaseBasis(btype, cdim, vdim, 1)
   ) elseif btype = "TensorHybrid" then (
     [varsc,bc,vars,basis] : loadTensorHybridBasis(basisType, cdim, vdim)
+  ) elseif btype = "SerHybrid" then (
+    [varsc,bc,vars,basis] : loadSerHybridBasis(cdim, vdim)
   ) elseif btype = "GkHybrid" then (
     /* vdim is insufficient, because vdim=1 could mean vpar or mu,
        and one has p=2 (vpar) while the other p=1 (mu). Sort this out. */

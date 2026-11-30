@@ -64,6 +64,8 @@ calcBasisNodToModWithNodesHyb(basisType, cdim, vdim, nodes) := block(
     [varsC,bC,vars,basis] : loadPhaseBasis("ser", cdim, vdim, 1)
   ) elseif basisType = "tenhyb" then (
     [varsC,bC,vars,basis] : loadTensorHybridBasis(basisType, cdim, vdim)
+  ) elseif basisType = "serhyb" then (
+    [varsC,bC,vars,basis] : loadSerHybridBasis(cdim, vdim)
   ) elseif basisType = "gkhyb" then (
     [varsC,bC,vars,basis,vSub] : loadGkBasis("ser", cdim, vdim, 1)
   ) elseif basisType = "gkhyb_vel" then (
@@ -229,7 +231,10 @@ getVarsNodalBasisWithNodesHyb(basisType, cdim, vdim, varsIn, nodes) := block(
         load(sconcat("core/basis-precalc/basisTensorHybrid", cdim, "x", vdim, "v", ".lisp")),
         basis : basisP[1],  vars : varsP
       )
-    ) elseif basisType="tenhyb" then (
+    ) elseif basisType="tenhyb" or basisType="serhyb" then (
+      /* The Ser hybrid's quadrature nodes (2^cdim 3^vdim Gauss-Legendre) are
+         one-to-one with the tensor hybrid, so its nodal basis interpolates
+         them and the projection onto the Ser hybrid is the quadrature. */
       if cdim=0 then (
         load(sconcat("core/basis-precalc/basisTensor", vdim, "x", ".lisp")),
         basis : subst([x=vx,y=vy,z=vz],basisC[2]),  vars : subst([x=vx,y=vy,z=vz],varsC)

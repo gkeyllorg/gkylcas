@@ -31,14 +31,14 @@ for c : minCdim thru maxCdim do (
   printf(fhh, "GKYL_CU_DH void ~a(const double *fmodal, double* GKYL_RESTRICT fnodal); ~%", nmA),
   printf(fhh, "GKYL_CU_DH void ~a(const double *fnodal, double* GKYL_RESTRICT fmodal); ~%", nmB),
   for v : minVdim thru maxVdim do (
-    nmA : sconcat("dg_conf_nodal_phase_to_nodal_", c, "x", v, "v_hyb_p1"),
-    nmB : sconcat("dg_conf_nodal_phase_to_modal_accumulate_", c, "x", v, "v_hyb_p1"),
+    nmA : sconcat("dg_conf_nodal_phase_to_nodal_", c, "x", v, "v_serhyb_p1"),
+    nmB : sconcat("dg_conf_nodal_phase_to_modal_accumulate_", c, "x", v, "v_serhyb_p1"),
     disp(nmA),
     fhA : openw(sconcat("~/max-out/", nmA, ".c")),
     fhB : openw(sconcat("~/max-out/", nmB, ".c")),
     printf(fhA, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
     printf(fhB, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
-    confNodalPhase(fhA, fhB, nmA, nmB, "hyb", c, v),
+    confNodalPhase(fhA, fhB, nmA, nmB, "serhyb", c, v),
     close(fhA), close(fhB),
     printf(fhh, "GKYL_CU_DH void ~a(const double *fmodal, double* GKYL_RESTRICT fnodal); ~%", nmA),
     printf(fhh, "GKYL_CU_DH void ~a(const double *fnodal, double* GKYL_RESTRICT fmodal); ~%", nmB)

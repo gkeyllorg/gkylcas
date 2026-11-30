@@ -73,6 +73,8 @@ printPrototypes(fh) := block(
 
           /* Get combinations of variables to evaluate be evaluated. */
           ev_var_combos : get_ev_combos(vars_do),
+          if (bName[bInd] = "gkhyb") then
+            ev_var_combos : sublist(ev_var_combos, lambda([ev], gkhyb_target_exists(vars_do, varsC_do, ev))),
           
           for ivc : 1 thru length(ev_var_combos) do (
             /* Variables to evaluate. */

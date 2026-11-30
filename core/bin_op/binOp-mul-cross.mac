@@ -125,9 +125,9 @@ calcBinOpCrossMultiply(fh, funcNm, cdim, vdim, basisFun, polyOrder, comp_par, ac
 calcBinOpCrossMultiplyHyb(fh, funcNm, cdim, vdim, basisFun, polyOrder, comp_par, accumulate) := block(
   [varsC, bC, varsP, bP, NP, f_e, g_e, fg_c],
 
-  if (basisFun = "hyb") then (
+  if (basisFun = "tenhyb" or basisFun = "serhyb") then (
     [varsC,bC,varsP,bP] : loadPhaseBasis(basisFun, cdim, vdim, 1),
-    printf(fh, "#include <gkyl_binop_cross_mul_hyb.h> ~%"),
+    printf(fh, "#include <gkyl_binop_cross_mul_~a.h> ~%", basisFun),
     printf(fh, " ~%")
   ) 
   else if (basisFun = "gkhyb") then (

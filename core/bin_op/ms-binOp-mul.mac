@@ -53,3 +53,29 @@ for bInd : 1 thru length(bName) do (
     )
   )
 )$
+
+/* Hybrid phase-space bases: tensor (tenhyb) and Serendipity (serhyb) hybrid.
+   Same-basis multiplication exists up to 3D only, so 1x1v, 1x2v and 2x1v. */
+bNameHyb : ["tenhyb", "serhyb"]$
+cvHyb    : [[1,1], [1,2], [2,1]]$
+
+for bInd : 1 thru length(bNameHyb) do (
+  fhh : openw(sconcat("~/max-out/gkyl_binop_mul_", bNameHyb[bInd], ".h")),
+  printf(fhh, "#pragma once ~%"),
+  printf(fhh, "#include <gkyl_util.h> ~%"),
+  printf(fhh, "EXTERN_C_BEG ~%"),
+  printf(fhh, "~%"),
+  for cv in cvHyb do (
+    funcName : sconcat("binop_mul_", cv[1], "x", cv[2], "v_", bNameHyb[bInd], "_p1"),
+    fh : openw(sconcat("~/max-out/", funcName, ".c")),
+    disp(printf(false, "Creating ~a", funcName)),
+    printf(fh, "#include <gkyl_binop_mul_~a.h> ~%", bNameHyb[bInd]),
+    printf(fh, " ~%"),
+    calcBinOpMultiplyHyb(fh, funcName, cv[1], cv[2], bNameHyb[bInd]),
+    close(fh),
+    printf(fhh, "GKYL_CU_DH void ~a(const double *f, const double *g, double *fg); ~%", funcName)
+  ),
+  printf(fhh, "~%"),
+  printf(fhh, "EXTERN_C_END ~%"),
+  close(fhh)
+)$
