@@ -3,6 +3,7 @@
    This is used to correct u and vtSq in the primMoments updater. */
 
 /* IMPORTANT: p=1 code below assumes vMin is negative and vMax positive. */
+load("vlasov/vlasov/vlasov-basis.mac")$
 load("core/modal-basis.mac");
 load("util_maxima/out-scripts.mac");
 load(stringproc)$
@@ -26,7 +27,7 @@ calcBoundaryIntegral(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
    mBlo_e,mBup_e,fBlo_c,fBup_c,dvSurf,surfExpr,expr,expr_v,param,param_v],
     
   /* Load basis of dimensionality requested. */
-  [varsC,bC,varsP,bP] : loadPhaseBasis(basisFun, cdim, vdim, polyOrder),
+  [varsC,bC,varsP,bP] : loadPhaseBasis(vlasovBtype(basisFun, polyOrder), cdim, vdim, polyOrder),
 
   /* Number of basis monomials. */
   NP : length(bP),  NC : length(bC),

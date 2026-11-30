@@ -3,7 +3,7 @@
 /* ...... USER INPUTS........ */
 
 /* Serendipity basis. */
-minPolyOrder_Ser : 2$ /* pure ser p=1 unsupported for the LBO */
+minPolyOrder_Ser : 1$ /* ser p=1 is the Serendipity hybrid */
 maxPolyOrder_Ser : 2$
 minCdim_Ser : 1$
 minVdim_Ser : 1$    /* see begining of v loop below though. */

@@ -1,3 +1,4 @@
+load("vlasov/vlasov/vlasov-basis.mac")$
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac");
 load("util_maxima/utilities.mac")$
@@ -20,7 +21,7 @@ calcVmLBODiffVolUpdater(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
   printf(fh, "#include <gkyl_lbo_vlasov_kernels.h> ~%"),
 
   /* Load basis of dimensionality requested. */
-  [varsC,bC,varsP,bP] : loadPhaseBasis(basisFun, cdim, vdim, polyOrder),
+  [varsC,bC,varsP,bP] : loadPhaseBasis(vlasovBtype(basisFun, polyOrder), cdim, vdim, polyOrder),
 
   /* Number of basis monomials. */
   NP : length(bP),  NC : length(bC),

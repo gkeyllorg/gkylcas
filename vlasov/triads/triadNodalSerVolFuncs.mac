@@ -1,0 +1,227 @@
+/* Nodal volume kernels of the Serendipity hybrid p=1 basis (p=1 Serendipity in
+   configuration space x Serendipity p=2 in velocity space) with the C^0 linear
+   velocity map: the same kernels, signatures and node structure as the tensor-hybrid
+   ones of triadNodalVolFuncs.mac (D4), with the velocity operator emitted sparse on the
+   Serendipity p=2 velocity basis instead of factored into one-dimensional tables
+   (D5: the Serendipity velocity basis is not a full Kronecker product).
+
+   The configuration-space integrals are exact with the 2^cdim Gauss-Legendre nodes
+   (unit weights, as for the tensor hybrid). At each node the update is a velocity-space
+   modal update, linear in the node's velocity coefficients f_node:
+     velocity-velocity bracket (triads):
+       U[m] += sum_{a<b} sum_j Omega_ab^j(x_q) M^{ab,j}[m][n] f_node[n],
+       M^{ab,j}[m][n] = (2/dv_a)(2/dv_b)(1/(J_a J_b)) int [d_va(psi_m) d_vb(H)
+                        - d_vb(psi_m) d_va(H)] v_j psi_n,
+     configuration-velocity bracket:
+       B_b[m] = Q^b[m][n] f_node[n], Q^b[m][n] = (2/dv_b)(1/J_b) int psi_m d_vb(H) psi_n,
+       scattered with W[c][b] = sum_d d_xd(bC[c])(x_q) (2/dx_d)(1/J_xd) PT_db(x_q),
+     and for the phase-space Hamiltonian the force
+       U[m] += sum_b (2/dv_b)(1/J_b) int d_vb(psi_m) K_b psi_n f_node[n],
+       K_b = -sum_d PT_db (2/dx_d)(1/J_xd) d_xd(H)(x_q).
+   The C^0 map makes 1/J_v a cell constant per direction and v_j linear in the cell,
+   so F = f/J needs no nodal division. canonical: the canonical bracket (no
+   velocity-velocity block, no Jacobian division, PT the identity). For a velocity
+   Hamiltonian the matrices are built once per cell; for the phase-space Hamiltonian
+   at each node (H depends on x). */
+
+load("vlasov/triads/triadNodalVolFuncs.mac")$
+
+/* Integral over the velocity cell [-1,1]^vdim. */
+triadNodalSerVelInt(e, varsV) := block([r],
+  r : expand(e),
+  for v in varsV do r : integrate(r, v, -1, 1),
+  r
+)$
+
+/* Velocity coordinate v_d of the C^0 linear map: first two coefficients of the
+   direction's 4-slot vmap block on the orthonormal 1D Legendre basis. */
+triadNodalSerVmap(d, varsV) := eval_string(sconcat("vmap_v", clabels[d]))[0]/sqrt(2)
+  + eval_string(sconcat("vmap_v", clabels[d]))[1]*sqrt(3/2)*varsV[d]$
+
+/* Row-major NV x NV operator int T(psi_m) K psi_n over the velocity cell, T = Tm(m). */
+triadNodalSerOp(Tm, K, bV, varsV) := block([NV],
+  NV : length(bV),
+  flatten(makelist(makelist(triadNodalSerVelInt(Tm(m)*K*bV[n], varsV), n, 1, NV), m, 1, NV))
+)$
+
+/* Sparse product sum_n Ms[(m-1)*NV + n] x[n] for every m (Ms from triadNodalWriteArr). */
+triadNodalSerMatVec(Ms, x, NV) := makelist(sum(Ms[(m-1)*NV + n]*x[n], n, 1, NV), m, 1, NV)$
+
+/* Velocity-velocity matrices M^{ab,j} (written as arrays) of the Hamiltonian expansion
+   H_e, with the Omega symbols om[a][b][j] they multiply: returns the list of
+   [om symbol, matrix symbols]. */
+triadNodalSerVelVel(H_e, bV, varsV, vdim, ptName) := block([terms, a, b, j, ptIdx, dir1, dir2, jv, sc, M],
+  terms : [],
+  for a : 1 thru vdim-1 do for b : a+1 thru vdim do (
+    sc : eval_string(sconcat("dv1", a-1))*eval_string(sconcat("dv1", b-1))
+        *eval_string(sconcat("jinv_v", clabels[a]))*eval_string(sconcat("jinv_v", clabels[b])),
+    for ptIdx : 1 thru pt_conf_total[vdim] do (
+      [dir1, dir2, jv] : grab_dir_from_pt_index(vdim, ptIdx),
+      if dir1 - vdim = a and dir2 - vdim = b then (
+        M : triadNodalWriteArr(eval_string(sconcat("M_", clabels[a], clabels[b], "_", jv-1)),
+              sc*triadNodalSerOp(lambda([m], diff(bV[m], varsV[a])*diff(H_e, varsV[b])
+                                            - diff(bV[m], varsV[b])*diff(H_e, varsV[a])),
+                                 triadNodalSerVmap(jv, varsV), bV, varsV)),
+        terms : endcons([arraymake(ptName, [ptIdx-1]), M], terms)
+      )
+    )
+  ),
+  terms
+)$
+
+/* Configuration-velocity matrices Q^b (arrays), b = 1..nb. */
+triadNodalSerQ(H_e, bV, varsV, nb, canonical) := makelist(
+  triadNodalWriteArr(eval_string(sconcat("Q_v", clabels[b])),
+    eval_string(sconcat("dv1", b-1))*(if canonical then 1 else eval_string(sconcat("jinv_v", clabels[b])))
+    *triadNodalSerOp(lambda([m], bV[m]), diff(H_e, varsV[b]), bV, varsV)), b, 1, nb)$
+
+/* Cell volume kernel for the sparse ("vel_sparse") or dense ("vel_dense") velocity
+   Hamiltonian or the phase-space Hamiltonian ("phase"; canonical: canonical PB). */
+calcTriadNodalSerVol(fh, funcNm, cdim, vdim, hamil_rep, canonical) := block(
+  [varsC, bC, varsV, bV, varsP, bP, NC, NV, NP, cIdx, mIdx, coefL, NQ, npt, sSyms, sub_q,
+   bC_q, dbC_q, f_node_c, f_s, nb, H_e, vv, Qs, B_s, W_s, d, b, c, k, m, hS, dH_s, wK_s, K_s,
+   R_s, Ue],
+
+  [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis("ser", cdim, vdim, 1),
+  nb : if canonical then min(cdim, vdim) else vdim,
+  NC : length(bC), NV : length(bV), NP : length(bP),
+  [cIdx, mIdx, coefL] : triadNodalFactorBasis(bP, bC, bV),
+  NQ : length(gaussOrd(2, cdim)),
+  npt : pt_conf_total[vdim],
+  f_s : makelist(arraymake(f_node, [m-1]), m, 1, NV),
+
+  printf(fh, "#include <~a> ~%", if canonical then "gkyl_vlasov_kernels.h" else "gkyl_vlasov_triad_nodal_kernels.h"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *vmap,
+  const double *jacob_pos, const double *jacob_vel, const double *poisson_tensor_conf, const double *hamil, const double *f,
+  const double *f_no_J, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  for d : 1 thru cdim do (
+    printf(fh, "  const double dx1~a = 2.0/dxv[~a]; ~%", d-1, d-1),
+    if not canonical then
+      printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_pos[~a]; ~%", clabels[d], 2*(d-1))
+  ),
+  for b : 1 thru vdim do (
+    printf(fh, "  const double dv1~a = 2.0/dxv[~a]; ~%", b-1, cdim+b-1),
+    if not canonical then (
+      printf(fh, "  const double *vmap_v~a = &vmap[~a]; ~%", clabels[b], 4*(b-1)),
+      printf(fh, "  const double jinv_v~a = 1.0/jacob_vel[~a]; ~%", clabels[b], 3*(b-1))
+    )
+  ),
+
+  /* Velocity Hamiltonian: the operators are cell constants. */
+  if hamil_rep # "phase" then (
+    H_e : hamilExpand(hamil, bV, varsV, hamil_rep = "vel_sparse"),
+    vv : if canonical then [] else triadNodalSerVelVel(H_e, bV, varsV, vdim, pt_node),
+    Qs : triadNodalSerQ(H_e, bV, varsV, nb, canonical)
+  ),
+
+  sSyms : makelist(eval_string(sconcat("s", d-1)), d, 1, cdim),
+  sub_q : makelist(varsC[d] = sSyms[d]/sqrt(3), d, 1, cdim),
+  printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NQ),
+  for d : 1 thru cdim do
+    printf(fh, "  const double ~a = ((q >> ~a) & 1) ? 1.0 : -1.0; ~%", sSyms[d], cdim-d),
+  bC_q : triadNodalWriteArr(bcq, makelist(subst(sub_q, bC[c]), c, 1, NC)),
+  dbC_q : makelist(triadNodalWriteArr(eval_string(sconcat("dbcq_", clabels[d])),
+                     makelist(subst(sub_q, diff(bC[c], varsC[d])), c, 1, NC)), d, 1, cdim),
+  printf(fh, "  double f_node[~a] = {0.0}; ~%", NV),
+  if not canonical then printf(fh, "  const double *pt_node = &poisson_tensor_conf[~a*q]; ~%", npt),
+  printf(fh, "  double U[~a] = {0.0}; ~%", NV),
+  f_node_c : makelist(0, m, 1, NV),
+  for k : 1 thru NP do
+    f_node_c[mIdx[k]] : f_node_c[mIdx[k]] + coefL[k]*bC_q[cIdx[k]]*f[k-1],
+  writeCExprs1(f_node, f_node_c),
+
+  Ue : makelist(0, m, 1, NV),
+  if hamil_rep = "phase" then (
+    /* H and its configuration-space gradient at the node; operators at the node. */
+    hS : triadNodalWriteArr(hq, block([h_c : makelist(0, m, 1, NV)],
+           for k : 1 thru NP do h_c[mIdx[k]] : h_c[mIdx[k]] + coefL[k]*bC_q[cIdx[k]]*hamil[k-1], h_c)),
+    dH_s : makelist(triadNodalWriteArr(eval_string(sconcat("dHq_", clabels[d])), block([h_c : makelist(0, m, 1, NV)],
+           for k : 1 thru NP do h_c[mIdx[k]] : h_c[mIdx[k]] + coefL[k]*dbC_q[d][cIdx[k]]*hamil[k-1], h_c)), d, 1, cdim),
+    H_e : sum(hS[m]*bV[m], m, 1, NV),
+    vv : if canonical then [] else triadNodalSerVelVel(H_e, bV, varsV, vdim, pt_node),
+    Qs : triadNodalSerQ(H_e, bV, varsV, nb, canonical),
+    /* Force K_b = -sum_d PT_db (2/dx_d)(1/J_xd) d_xd(H). */
+    wK_s : triadNodalWriteArr(wK, flatten(makelist(makelist(-triadNodalPT(canonical, vdim, d, b)*dx1[d]*triadNodalJcInv(canonical, d),
+             b, 1, vdim), d, 1, cdim))),
+    K_s : makelist(triadNodalWriteArr(eval_string(sconcat("Kq_v", clabels[b])),
+            sum(wK_s[vdim*(d-1) + b]*dH_s[d], d, 1, cdim)), b, 1, nb),
+    for b : 1 thru nb do (
+      R_s : triadNodalWriteArr(eval_string(sconcat("R_v", clabels[b])),
+              eval_string(sconcat("dv1", b-1))*(if canonical then 1 else eval_string(sconcat("jinv_v", clabels[b])))
+              *triadNodalSerOp(lambda([m], diff(bV[m], varsV[b])), sum(K_s[b][p]*bV[p], p, 1, NV), bV, varsV)),
+      Ue : Ue + triadNodalSerMatVec(R_s, f_s, NV)
+    )
+  ),
+
+  /* Velocity-velocity part, scattered with bC[c](x_q). */
+  for t in vv do Ue : Ue + t[1]*triadNodalSerMatVec(t[2], f_s, NV),
+  writeCIncrExprs1(U, Ue),
+  writeCIncrExprs1(out, makelist(coefL[k]*bC_q[cIdx[k]]*U[mIdx[k]-1], k, 1, NP)),
+
+  /* Configuration-velocity part: B_b scattered with the node weights W[c][b]. */
+  B_s : triadNodalWriteArr(B, apply(append, makelist(triadNodalSerMatVec(Qs[b], f_s, NV), b, 1, nb))),
+  W_s : triadNodalWriteArr(wgt, flatten(makelist(makelist(
+          sum(dbC_q[d][c]*dx1[d]*triadNodalJcInv(canonical, d)*triadNodalPT(canonical, vdim, d, b), d, 1, cdim),
+          b, 1, nb), c, 1, NC))),
+  writeCIncrExprs1(out, makelist(coefL[k]*sum(W_s[nb*(cIdx[k]-1) + b]*B_s[NV*(b-1) + mIdx[k]],
+                                             b, 1, nb), k, 1, NP)),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%")
+)$
+
+/* Magnetic-field force volume kernel (the vlasov_B<d>_hamil_<rep>_vol kernels) for the
+   dense velocity ("vel_dense") and phase-space ("phase") Hamiltonians, as
+   calcTriadNodalBVol: (2/dv_a)(2/dv_b) int [d_va(w) d_vb(H) - d_vb(w) d_va(H)] B_Bdir(x) F
+   at the 2^cdim configuration-space nodes, F = f_no_J times the cell-constant J of the
+   third direction t in 3V (F = f_no_J in 2V). */
+calcTriadNodalSerBVol(fh, funcNm, cdim, vdim, hamil_rep, Bdir) := block(
+  [varsC, bC, varsV, bV, varsP, bP, NC, NV, NP, cIdx, mIdx, coefL, NQ, sSyms, sub_q, bC_q,
+   f_node_c, f_s, a, b, t, d, k, m, sc, H_e, L_s, hS, Bc],
+
+  [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis("ser", cdim, vdim, 1),
+  NC : length(bC), NV : length(bV), NP : length(bP),
+  [cIdx, mIdx, coefL] : triadNodalFactorBasis(bP, bC, bV),
+  NQ : length(gaussOrd(2, cdim)),
+  f_s : makelist(arraymake(f_node, [m-1]), m, 1, NV),
+  if vdim = 2 then [a, b, t] : [1, 2, 0]
+  else [a, b, t] : [[2, 3, 1], [3, 1, 2], [1, 2, 3]][Bdir],
+
+  printf(fh, "#include <gkyl_vlasov_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv,
+  const double *jacob_vel, const double *hamil,
+  const double *qmem, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  printf(fh, "  const double *Bc = &qmem[~a]; ~%", NC*(2 + Bdir)),
+  for d in [a, b] do printf(fh, "  const double dv1~a = 2.0/dxv[~a]; ~%", d-1, cdim+d-1),
+  if t > 0 then printf(fh, "  const double jac_v~a = jacob_vel[~a]; ~%", clabels[t], 3*(t-1)),
+  sc : eval_string(sconcat("dv1", a-1))*eval_string(sconcat("dv1", b-1))
+      *(if t > 0 then eval_string(sconcat("jac_v", clabels[t])) else 1),
+  L_op(H_e) := sc*triadNodalSerOp(lambda([m], diff(bV[m], varsV[a])*diff(H_e, varsV[b])
+                                             - diff(bV[m], varsV[b])*diff(H_e, varsV[a])), 1, bV, varsV),
+
+  if hamil_rep # "phase" then
+    L_s : triadNodalWriteArr(L, L_op(doExpand1(hamil, bV))),
+
+  sSyms : makelist(eval_string(sconcat("s", d-1)), d, 1, cdim),
+  sub_q : makelist(varsC[d] = sSyms[d]/sqrt(3), d, 1, cdim),
+  printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NQ),
+  for d : 1 thru cdim do
+    printf(fh, "  const double ~a = ((q >> ~a) & 1) ? 1.0 : -1.0; ~%", sSyms[d], cdim-d),
+  bC_q : triadNodalWriteArr(bcq, makelist(subst(sub_q, bC[k]), k, 1, NC)),
+  Bc : makelist(arraymake(Bc, [k-1]), k, 1, NC),
+  printf(fh, "  const double Bq = ~a; ~%", float(expand(sum(bC_q[k]*Bc[k], k, 1, NC)))),
+  printf(fh, "  double f_node[~a] = {0.0}; ~%", NV),
+  f_node_c : makelist(0, m, 1, NV),
+  for k : 1 thru NP do
+    f_node_c[mIdx[k]] : f_node_c[mIdx[k]] + coefL[k]*bC_q[cIdx[k]]*f[k-1],
+  writeCExprs1(f_node, f_node_c),
+  if hamil_rep = "phase" then (
+    hS : triadNodalWriteArr(hq, block([h_c : makelist(0, m, 1, NV)],
+           for k : 1 thru NP do h_c[mIdx[k]] : h_c[mIdx[k]] + coefL[k]*bC_q[cIdx[k]]*hamil[k-1], h_c)),
+    L_s : triadNodalWriteArr(L, L_op(sum(hS[m]*bV[m], m, 1, NV)))
+  ),
+  printf(fh, "  double U[~a] = {0.0}; ~%", NV),
+  writeCIncrExprs1(U, Bq*triadNodalSerMatVec(L_s, f_s, NV)),
+  writeCIncrExprs1(out, makelist(coefL[k]*bC_q[cIdx[k]]*U[mIdx[k]-1], k, 1, NP)),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%")
+)$

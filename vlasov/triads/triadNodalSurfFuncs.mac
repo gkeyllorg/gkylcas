@@ -1,7 +1,9 @@
 /* Surface force producers of the triad (non-canonical Poisson bracket) Vlasov
-   equation with NODAL Poisson-tensor storage, tensor hybrid p=1 basis and C^1 cubic
-   velocity map, for the sparse ("vel_sparse") and dense ("vel_dense") velocity
-   Hamiltonians and the phase-space Hamiltonian ("phase", GR triads).
+   equation with NODAL Poisson-tensor storage, for the p=1 hybrids: the tensor hybrid
+   with the C^1 cubic velocity map, and the Serendipity hybrid with the C^0 linear map
+   (stored as a degenerate cubic, its cell-constant Jacobian replicated at the nodes).
+   For the sparse ("vel_sparse") and dense ("vel_dense") velocity Hamiltonians and the
+   phase-space Hamiltonian ("phase", GR triads).
 
    Same sum-factorized ABI as the modal producers (alpha-factor-emit.mac),
      alpha(i, j) = sum_t O_t(i) * I_t(j),
@@ -34,13 +36,13 @@ triadNodalNumSparse(bV, varsV) := block([NS, b],
 /* Configuration-direction surface: alpha^dir = sum_b Pi^{dir,b} dH/dv_b. For the
    phase-space Hamiltonian dH/dv_b varies over the face: one term per (b, outer
    configuration shape a), the inner factors as in calcHamilVelSurfForceFlux. */
-calcTriadNodalConfSurfForce(dir, fh, funcNm, cdim, vdim, useHigherOrder, hamil_rep) := block(
-  [basisFun, polyOrder, varsC, bC, varsV, bV, varsP, bP, vid, cv, surfVars, surfCVars,
+calcTriadNodalConfSurfForce(dir, fh, funcNm, cdim, vdim, useHigherOrder, hamil_rep, basisFun) := block(
+  [polyOrder, varsC, bC, varsV, bV, varsP, bP, vid, cv, surfVars, surfCVars,
    bSurf, nodes_conf, basisNodalConf, nodes_vel, basisNodalVel, surfNodes, num_nodes_conf,
    num_nodes_vel, tag, NV, NB, nJPts, jvinvExpr, NS, prelude, outerBody, innerBody, b, d,
    fact, NA, tabP, NT, edge, elbl, cond],
 
-  basisFun : "tensor", polyOrder : 1,
+  polyOrder : 1,  /* p=1: the hybrid of basisFun (tensor or Serendipity). */
   [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis(basisFun, cdim, vdim, polyOrder),
   vid : vidx(cdim, vdim),
   cv : varsP[dir],
@@ -137,13 +139,13 @@ calcTriadNodalConfSurfForce(dir, fh, funcNm, cdim, vdim, useHigherOrder, hamil_r
    Hamiltonian the force -sum_c Pi^{c, dir} dH/dx_c (one term per outer configuration
    shape a, and the Pi_pp terms split over a), with the inner factors of
    calcHamilVelSurfForceNonCanonical. */
-calcTriadNodalVelSurfForce(dir, fh, funcNm, cdim, vdim, useHigherOrder, hamil_rep) := block(
-  [basisFun, polyOrder, varsC, bC, varsV, bV, varsP, bP, vid, vv, surfVars, surfVVars,
+calcTriadNodalVelSurfForce(dir, fh, funcNm, cdim, vdim, useHigherOrder, hamil_rep, basisFun) := block(
+  [polyOrder, varsC, bC, varsV, bV, varsP, bP, vid, vv, surfVars, surfVVars,
    bSurf, nodes_conf, basisNodalConf, nodes_vel, basisNodalVel, surfNodes, num_nodes_conf,
    num_nodes_vel, tag, NV, NB, NPT, transK, omDefs, ppRows, NS, nJPts, prelude, outerBody,
    innerBody, tOff, k, m, r, c, kk, varsMap1, bMap1, fact, NA, NMV, tabP, nPhase],
 
-  basisFun : "tensor", polyOrder : 1,
+  polyOrder : 1,  /* p=1: the hybrid of basisFun (tensor or Serendipity). */
   [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis(basisFun, cdim, vdim, polyOrder),
   vid : vidx(cdim, vdim),
   vv : varsV[dir],

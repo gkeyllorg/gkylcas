@@ -4,7 +4,7 @@ load("vlasov/vlasov/vlasov-basis.mac");
 
 /* Serendipity basis. */
 /* Serendipity basis. */
-minPolyOrder_Ser : 1$
+minPolyOrder_Ser : 2$  /* p=1 (the hybrids) triads are nodal: ms-triadNodal.mac (D4). */
 maxPolyOrder_Ser : 2$
 minCdim_Ser : 1$
 minVdim_Ser : 1$    /* see begining of v loop below though. */

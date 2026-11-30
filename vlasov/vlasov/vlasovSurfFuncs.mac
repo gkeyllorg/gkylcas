@@ -144,9 +144,9 @@ calcHamilVelSurfStream(dir, fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_r
      separates different conf cells, so l/c/r use their own constant J. The
      advection speed dH/dv carries no conf Jacobian; the conf 1/J enters the
      CFL estimate (center cell) below. */
-  printf(fh, "  const double *jacob_c~a_l = &jacob_pos_l[~a]; ~%", clabels[dir], numJacobNodes*(dir-1)),
-  printf(fh, "  const double *jacob_c~a_c = &jacob_pos_c[~a]; ~%", clabels[dir], numJacobNodes*(dir-1)),
-  printf(fh, "  const double *jacob_c~a_r = &jacob_pos_r[~a]; ~%", clabels[dir], numJacobNodes*(dir-1)),
+  printf(fh, "  const double *jacob_c~a_l = &jacob_pos_l[~a]; ~%", clabels[dir], (polyOrder+1)*(dir-1)),
+  printf(fh, "  const double *jacob_c~a_c = &jacob_pos_c[~a]; ~%", clabels[dir], (polyOrder+1)*(dir-1)),
+  printf(fh, "  const double *jacob_c~a_r = &jacob_pos_r[~a]; ~%", clabels[dir], (polyOrder+1)*(dir-1)),
   printf(fh, "  const double jacob_c~a_l_inv = 1.0/jacob_c~a_l[0]; ~%", clabels[dir], clabels[dir]),
   printf(fh, "  const double jacob_c~a_c_inv = 1.0/jacob_c~a_c[0]; ~%", clabels[dir], clabels[dir]),
   printf(fh, "  const double jacob_c~a_r_inv = 1.0/jacob_c~a_r[0]; ~%", clabels[dir], clabels[dir]),

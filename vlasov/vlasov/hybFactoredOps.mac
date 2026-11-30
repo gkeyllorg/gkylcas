@@ -184,7 +184,7 @@ calcHamilVelSurfStreamFactored(dir, fh, funcNm, cdim, vdim, hamil_rep) := block(
   hfoEmitDirMats(fh, dir, vdim, hamil_rep, tabs, hamilT),
   if hamil_rep # "vel_sparse" then hfoEmitDenseG(fh, dir, vdim, tabs, hamilT),
   for side in ["l", "c", "r"] do
-    printf(fh, "  const double jacob_c~a_~a_inv = 1.0/jacob_pos_~a[~a]; ~%", lab, side, side, 3*(dir-1)),
+    printf(fh, "  const double jacob_c~a_~a_inv = 1.0/jacob_pos_~a[~a]; ~%", lab, side, side, 2*(dir-1)),
   printf(fh, "  double u_l[~a], u_r[~a]; ~%", NS*NV, NS*NV),
   printf(fh, "  if (wv>0) { ~%"),
   block([ur : hfoRestrict(fc, 1, dir, fac, parse_string(sconcat("jacob_c", lab, "_c_inv"))),
@@ -242,7 +242,7 @@ calcHamilVelBoundarySurfStreamFactored(dir, fh, funcNm, cdim, vdim, hamil_rep) :
   hfoEmitDirMats(fh, dir, vdim, hamil_rep, tabs, hamilT),
   if hamil_rep # "vel_sparse" then hfoEmitDenseG(fh, dir, vdim, tabs, hamilT),
   for side in ["edge", "skin"] do
-    printf(fh, "  const double jacob_c~a_~a_inv = 1.0/jacob_pos_~a[~a]; ~%", lab, side, side, 3*(dir-1)),
+    printf(fh, "  const double jacob_c~a_~a_inv = 1.0/jacob_pos_~a[~a]; ~%", lab, side, side, 2*(dir-1)),
   printf(fh, "  double u[~a]; ~%", NS*NV),
   /* Face between the cells L and R (upwind on wv), seen from the skin cell at x_d = evAt. */
   br : lambda([L, R, jL, jR], block([uL : hfoRestrict(L, 1, dir, fac, jL), uR : hfoRestrict(R, -1, dir, fac, jR)],
@@ -286,7 +286,7 @@ calcHamilVolFactored(fh, funcNm, cdim, vdim, hamil_rep) := block(
     printf(fh, "  const double dv1~a = 2.0/dxv[~a]; ~%", d-1, cdim+d-1),
     hfoEmitDirMats(fh, d, vdim, hamil_rep, tabs, hamilT),
     if hamil_rep # "vel_sparse" then hfoEmitDenseG(fh, d, vdim, tabs, hamilT),
-    printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_pos[~a]; ~%", lab, 3*(d-1)),
+    printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_pos[~a]; ~%", lab, 2*(d-1)),
     /* The conf modes of degree 0 along x_d (the derivative of the degree-1 test functions). */
     u : makelist(0, i, 1, NS*NV),
     for k : 1 thru NP do if pc[k][d] = 0 then
@@ -357,7 +357,7 @@ calcPhiVolFactored(fh, funcNm, cdim, vdim) := block([varsC, bC, varsV, bV, varsP
   for d : 1 thru nd do (
     printf(fh, "  const double dx1~a = 2.0/dxv[~a]; ~%", d-1, d-1),
     printf(fh, "  const double dv1~a = 2.0/dxv[~a]; ~%", d-1, cdim+d-1),
-    printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_pos[~a]; ~%", hfoLabels[d], 3*(d-1))),
+    printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_pos[~a]; ~%", hfoLabels[d], 2*(d-1))),
   hfoEmitConfForceVol(fh, cdim, vdim, makelist(d, d, 1, nd),
     makelist(parse_string(sconcat("dx1", d-1))*parse_string(sconcat("dv1", d-1))*parse_string(sconcat("jacob_c", hfoLabels[d], "_inv")), d, 1, nd),
     lambda([dd, xq], -sum(arraymake(phi, [c-1])*subst(makelist(varsC[e] = xq[e], e, 1, cdim), diff(bC[c], varsC[dd])), c, 1, NC))),

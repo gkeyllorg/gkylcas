@@ -2,28 +2,34 @@ load("core/modal-basis.mac");
 load("util_maxima/out-scripts.mac");
 
 /* ---- The single source of truth for the basis <-> velocity-map dichotomy ----
-   ser    -> C^0 linear velocity map, piecewise-CONSTANT Jacobian ("linear")
+   ser    -> C^0 linear velocity map, piecewise-CONSTANT Jacobian ("linear");
+             p=1 ser is the SERENDIPITY HYBRID basis (p=1 conf x Serendipity
+             p=2 velocity).
    tensor -> C^1 cubic velocity map, continuous piecewise-QUADRATIC Jacobian
              ("cubic"), for ALL polyOrder: p=1 tensor is the TENSOR HYBRID
              basis (p=1 tensor conf x p=2 tensor velocity), whose quadratic
              velocity basis can always represent the quadratic Jacobian.
    The position (configuration-space) map is C^0 linear REGARDLESS of basis
    type; constant conf-Jacobian reads are always valid.
-   Node-count convention: ser/tensor keep the historical isotropic counts
-   (p+1, +1 in ho variants; tensor ho-only at p+2). HYBRID is anisotropic:
-   conf 2 nodes/dim always; vel 3 nodes/dim (lo) or 4 (ho). */
+   Node-count convention: ser/tensor p>1 keep the historical isotropic counts
+   (p+1, +1 in ho variants; tensor ho-only at p+2). Both HYBRIDS (p=1) are
+   anisotropic: conf 2 nodes/dim always; vel 3 nodes/dim (lo) or 4 (ho). */
 
-/* Basis type string for basisFromVars/loaders: pure p=1 tensor is never used
-   by Vlasov generators -- tensor p=1 IS the hybrid. */
+/* p=1 is a hybrid basis (p=1 conf x p=2 vel) for both basis types. */
+vlasovIsHyb(polyOrder) := is(polyOrder = 1)$
+
+/* Basis type string for basisFromVars/loaders: pure p=1 is never used by
+   Vlasov generators -- p=1 IS a hybrid (tensor or Serendipity). */
 vlasovBtype(basisFun, polyOrder) :=
-  if (basisFun = "tensor" and polyOrder = 1) then "tenhyb" else basisFun$
+  if vlasovIsHyb(polyOrder) then (if basisFun = "tensor" then "tenhyb" else "serhyb")
+  else basisFun$
 
 /* Velocity-map representation from the basis alone. */
 vlasovVelMapRep(basisFun) := if (basisFun = "ser") then "linear" else "cubic"$
 
 /* Velocity-space polynomial order (hybrid: quadratic velocity basis). */
 vlasovPVel(basisFun, polyOrder) :=
-  if (basisFun = "tensor" and polyOrder = 1) then 2 else polyOrder$
+  if vlasovIsHyb(polyOrder) then 2 else polyOrder$
 
 /* [btype, rep, pConf, pVel, nPtsConf, nPtsVel, numJacobNodes] for a combo.
    nPts* are the surface/volume quadrature node counts per direction of each
@@ -35,7 +41,7 @@ vlasovBasisInfo(basisFun, polyOrder, useHigherOrder) := block(
   rep : vlasovVelMapRep(basisFun),
   pVel : vlasovPVel(basisFun, polyOrder),
   pConf : polyOrder,
-  if (btype = "tenhyb") then (
+  if vlasovIsHyb(polyOrder) then (
     /* Anisotropic: conf p+1 = 2 always; vel 3 (lo) / 4 (ho). */
     nPtsConf : pConf + 1,
     nPtsVel : pVel + 1 + (if useHigherOrder then 1 else 0)
@@ -52,23 +58,26 @@ vlasovBasisInfo(basisFun, polyOrder, useHigherOrder) := block(
    nodal values of the direction's 1D Jacobian at the ACTIVE variant's
    velocity surface quadrature nodes. ser/tensor p>=2 keep the historical
    p+2 (tensor is ho-only BY DESIGN -- p+2 points integrate the nonlinear
-   term exactly; ser kernels read only entry [0]). The hybrid has a genuine
+   term exactly; ser kernels read only entry [0]). The hybrids have a genuine
    lo/ho choice, so the storage follows it: 3 (lo) / 4 (ho); the C-side
    velocity map writes the array to match the runtime choice. */
 vlasovJacSurfStride(basisFun, polyOrder, useHigherOrder) :=
-  if (basisFun = "tensor" and polyOrder = 1)
+  if vlasovIsHyb(polyOrder)
     then (if useHigherOrder then 4 else 3)
     else polyOrder + 2$
 
 loadVlasovBasis(basisType, cdim, vdim, polyOrder) := block(
-  [hybten, varsSubV, varsSubP],
+  [hyb, varsSubV, varsSubP],
   
-  /* Select Hybrid basis for tensor p = 1. */
-  hybten : (polyOrder = 1) and (basisType = "tensor"),
-  if (hybten) then (
-    /* [varsC,bC] : loadBasis(basisType, cdim, polyOrder), */
+  /* p = 1 is a hybrid: tensor -> tensor hybrid, ser -> Serendipity hybrid,
+     each with its own p = 2 velocity basis. */
+  hyb : vlasovIsHyb(polyOrder),
+  if (hyb) then (
     [varsV,bV] : loadBasis(basisType, vdim, polyOrder+1), 
-    [varsC,bC, varsP,bP] : loadTensorHybridBasis(basisType, cdim, vdim) 
+    if (basisType = "tensor") then
+      [varsC,bC, varsP,bP] : loadTensorHybridBasis(basisType, cdim, vdim)
+    else
+      [varsC,bC, varsP,bP] : loadSerHybridBasis(cdim, vdim)
   )
   else (
     [varsC,bC] : loadBasis(basisType, cdim, polyOrder),
@@ -84,7 +93,7 @@ loadVlasovBasis(basisType, cdim, vdim, polyOrder) := block(
       bV : subst(varsSubV, copylist(bV)),  
       varsV : subst(varsSubV, copylist(varsV)), 
 
-      if not(hybten) then (
+      if not(hyb) then (
         varsSubP : [y=vx],
         bP : subst(varsSubP, copylist(bP)),  
         varsP : subst(varsSubP, copylist(varsP))
@@ -95,7 +104,7 @@ loadVlasovBasis(basisType, cdim, vdim, polyOrder) := block(
       bV : subst(varsSubV, copylist(bV)),  
       varsV : subst(varsSubV, copylist(varsV)), 
 
-      if not(hybten) then (
+      if not(hyb) then (
         varsSubP : [y=vx, z=vy],
         bP : subst(varsSubP, copylist(bP)),  
         varsP : subst(varsSubP, copylist(varsP))  
@@ -108,7 +117,7 @@ loadVlasovBasis(basisType, cdim, vdim, polyOrder) := block(
       bV : subst(varsSubV, copylist(bV)),  
       varsV : subst(varsSubV, copylist(varsV)), 
 
-      if not(hybten) then (
+      if not(hyb) then (
         varsSubP : [z=vx],
         bP : subst(varsSubP, copylist(bP)),  
         varsP : subst(varsSubP, copylist(varsP))   
@@ -119,7 +128,7 @@ loadVlasovBasis(basisType, cdim, vdim, polyOrder) := block(
       bV : subst(varsSubV, copylist(bV)),  
       varsV : subst(varsSubV, copylist(varsV)), 
 
-      if not(hybten) then (
+      if not(hyb) then (
         varsSubP : [vx=y, vy=vx, vz=vy],
         bP : subst(varsSubP, copylist(bP)),  
         varsP : subst(varsSubP, copylist(varsP)) 
@@ -166,9 +175,9 @@ hamilVelGrad(hamilS, basis, varsVel, sparse) := block([h_e],
   makelist(diff(h_e, varsVel[d]), d, 1, length(varsVel)))$
 
 loadVlasovVelSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfVVars, varsC, useHigherOrder) := block(
-  [hybten, btype, hoConf, hoVel],
-  hybten : (polyOrder = 1) and (basisType = "tensor"),
-  if hybten then btype : "TensorHybrid" else btype : basisType,
+  [hyb, btype, hoConf, hoVel],
+  hyb : vlasovIsHyb(polyOrder),
+  btype : if not hyb then basisType elseif basisType = "tensor" then "TensorHybrid" else "SerHybrid",
 
   /* Higher order is p + 2 nodal points ( p + 1 modes ) to ensure intergation has no aliasing */
   /* However, this is more expensive and aliasing errors may be tolarable, so it's left as an option to use
@@ -177,7 +186,7 @@ loadVlasovVelSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfVVars, va
      the VELOCITY directions only (conf stays at 2 nodes/dim; the velocity
      basis is quadratic, so vel goes 3 -> 4). */
   if (useHigherOrder and (polyOrder > 1)) then hoConf : 1 else hoConf : 0,
-  if (useHigherOrder and (polyOrder > 1 or hybten)) then hoVel : 1 else hoVel : 0,
+  if (useHigherOrder and (polyOrder > 1 or hyb)) then hoVel : 1 else hoVel : 0,
   higherOrder : hoConf,
 
   bSurf : basisFromVars(btype,surfVars,polyOrder + hoConf),
@@ -186,7 +195,7 @@ loadVlasovVelSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfVVars, va
   basisNodalConf  : getVarsNodalBasisWithNodes("Tensor", length(varsC), polyOrder + hoConf, varsC, nodes_conf),
 
   if (vdim > 1) then (
-    if (hybten) then (
+    if (hyb) then (
       nodes_vel : gaussOrd(3 + hoVel, vdim-1), 
       basisNodalVel  : getVarsNodalBasisWithNodes("Tensor", length(surfVVars), 2 + hoVel, surfVVars, nodes_vel) 
     ) else (
@@ -199,7 +208,7 @@ loadVlasovVelSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfVVars, va
     basisNodalVel : [1] 
   ),
 
-  if (hybten) then (
+  if (hyb) then (
     surfNodes : gaussOrdTenHyb(2,3 + hoVel,cdim,vdim-1)
   ) else (
     surfNodes : gaussOrd(polyOrder + 1 + hoVel,length(surfVars))
@@ -208,17 +217,16 @@ loadVlasovVelSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfVVars, va
 )$
 
 loadVlasovConfSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfCVars, varsV, useHigherOrder) := block(
-  [hybten, btype, hoConf, hoVel],
-  hybten : (polyOrder = 1) and (basisType = "tensor"),
-  if hybten then btype : "TensorHybrid"
-  else btype : basisType,
+  [hyb, btype, hoConf, hoVel],
+  hyb : vlasovIsHyb(polyOrder),
+  btype : if not hyb then basisType elseif basisType = "tensor" then "TensorHybrid" else "SerHybrid",
 
   /* Higher order is p + 2 nodal points ( p + 1 modes ) to ensure intergation has no aliasing */
   /* However, this is more expensive and aliasing errors may be tolarable, so it's left as an option to use
      nodes = p + 1 */
   /* Hybrid ho is anisotropic: extra node in VELOCITY directions only. */
   if (useHigherOrder and (polyOrder > 1)) then hoConf : 1 else hoConf : 0,
-  if (useHigherOrder and (polyOrder > 1 or hybten)) then hoVel : 1 else hoVel : 0,
+  if (useHigherOrder and (polyOrder > 1 or hyb)) then hoVel : 1 else hoVel : 0,
   higherOrder : hoConf,
 
   bSurf : basisFromVars(btype,surfVars,polyOrder + hoConf),
@@ -232,7 +240,7 @@ loadVlasovConfSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfCVars, v
     basisNodalConf : [1] 
   ),
 
-  if (hybten) then (
+  if (hyb) then (
     nodes_vel : gaussOrd(3 + hoVel, vdim), 
     basisNodalVel  : getVarsNodalBasisWithNodes("Tensor", length(varsV), 2 + hoVel, varsV, nodes_vel) 
   )
@@ -241,7 +249,7 @@ loadVlasovConfSurfBasis(cdim, vdim, basisType, polyOrder, surfVars, surfCVars, v
     basisNodalVel  : getVarsNodalBasisWithNodes("Tensor", length(varsV), polyOrder + hoVel, varsV, nodes_vel) 
   ),
 
-  if (hybten) then (
+  if (hyb) then (
     surfNodes : gaussOrdTenHyb(2,3 + hoVel,cdim-1,vdim)
   ) else (
     surfNodes : gaussOrd(polyOrder + 1 + hoVel,length(surfVars))

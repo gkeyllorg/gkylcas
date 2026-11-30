@@ -10,7 +10,7 @@ load(stringproc)$
 /* ...... USER INPUTS........ */
 
 /* Serendipity basis. */
-minPolyOrder_Ser : 1$
+minPolyOrder_Ser : 2$  /* velocity-only: a ser p=1 species (the Serendipity hybrid) has a Ser p=2 velocity basis */
 maxPolyOrder_Ser : 2$
 minVdim_Ser : 1$  
 maxVdim_Ser : 3$

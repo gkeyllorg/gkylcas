@@ -67,7 +67,7 @@ genPosShiftVlasovPhaseShiftKernel(fh, funcName, cdim, vdim, basisType, polyOrder
     use_hybrid_basis : true
   ),
 
-  [varsC,bC,varsP,bP] : loadPhaseBasis(basisType, cdim, vdim, polyOrder),
+  [varsC,bC,varsP,bP] : loadPhaseBasis(if use_hybrid_basis then "serhyb" else basisType, cdim, vdim, polyOrder),
   numC : length(bC),  numP : length(bP),
   varsV : makelist(varsP[i+cdim],i,1,vdim),
 
@@ -156,7 +156,7 @@ genPosShiftVlasovPhaseMRSKernel(fh, funcName, cdim, vdim, basisType, polyOrder, 
     use_hybrid_basis : true
   ),
 
-  [varsC,bC,varsP,bP] : loadPhaseBasis(basisType, cdim, vdim, polyOrder),
+  [varsC,bC,varsP,bP] : loadPhaseBasis(if use_hybrid_basis then "serhyb" else basisType, cdim, vdim, polyOrder),
   numC : length(bC),  numP : length(bP),
   varsV : makelist(varsP[i+cdim],i,1,vdim),
 
@@ -230,7 +230,7 @@ genPosShiftVlasovPhaseMRSKernel(fh, funcName, cdim, vdim, basisType, polyOrder, 
 
   f_n : makelist(fnod[i-1],i,1,numNodes),
   if use_hybrid_basis then (
-    nodToMod : calcNodToModWithNodesHyb("hyb", cdim, vdim, nodes)
+    nodToMod : calcNodToModWithNodesHyb("serhyb", cdim, vdim, nodes)
   ) else (
     nodToMod : calcNodToModWithNodes(basisType, pdim, polyOrder, nodes)
   ),

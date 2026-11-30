@@ -63,14 +63,11 @@ for bInd : 1 thru length(bName) do (
           for hoInd : 1 thru length(useHigherOrderList) do (
             useHigherOrder : useHigherOrderList[hoInd],
             if useHigherOrder then si : "ho_" else si : "",
-            if not((bName[bInd] = "ser")and (polyOrder = 1) and (useHigherOrder = true)) then (
-              if ((bName[bInd] = "ser")and (polyOrder = 1) and (useHigherOrder = false)) then si : "",
-              fname : sconcat("~/max-out/",si,"lax_flux_nodal_", clabels[dir], "_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".c"),
-              fh : openw(fname),
-              funcName : sconcat(si,"lax_flux_nodal_",clabels[dir],"_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
-              calcNodalLaxToModalVelFlux(dir, fh, funcName, c, v, bName[bInd], polyOrder, useHigherOrder), 
-              close(fh)  
-            )  
+            fname : sconcat("~/max-out/",si,"lax_flux_nodal_", clabels[dir], "_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".c"),
+            fh : openw(fname),
+            funcName : sconcat(si,"lax_flux_nodal_",clabels[dir],"_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+            calcNodalLaxToModalVelFlux(dir, fh, funcName, c, v, bName[bInd], polyOrder, useHigherOrder), 
+            close(fh)  
           )       
         ),
         disp(printf(false,sconcat("Creating hamiltonian configuration flux ",bName[bInd]," ~ax~av_p~a"),c,v,polyOrder)),
@@ -81,14 +78,13 @@ for bInd : 1 thru length(bName) do (
             for vhamilInd : 1 thru length(velHamil) do (
               hamil_rep : velHamil[vhamilInd],
 
-              if not((bName[bInd] = "ser")and (polyOrder = 1) and (useHigherOrder = true)) and not(hamil_rep = "vel_sparse" and v = 1) then (
-                if ((bName[bInd] = "ser")and (polyOrder = 1) and (useHigherOrder = false)) then si : "",
-                /* Hamiltonian conf-flux producers: all reps for Serendipity;
-                   for the tensor p=1 hybrid only the phase rep of the canonical
-                   models (its triads use the nodal producers of ms-triadNodal.mac).
-                   RULE: hamil_phase at c+v>=5 is p=1 only. */
+              if not(hamil_rep = "vel_sparse" and v = 1) then (
+                /* Hamiltonian conf-flux producers: all reps for Serendipity p>1;
+                   for the p=1 hybrids (tensor and Serendipity) only the phase rep
+                   of the canonical models (their triads use the nodal producers of
+                   ms-triadNodal.mac). RULE: hamil_phase at c+v>=5 is p=1 only. */
                 if not(hamil_rep = "phase" and c+v>=5 and polyOrder>1)
-                   and not(bName[bInd] = "tensor" and hamil_rep # "phase") then (
+                   and not(polyOrder = 1 and hamil_rep # "phase") then (
                   fname : sconcat("~/max-out/hamil_", hamilLabels[vhamilInd],"_",si,"alpha_quad_", clabels[dir], "_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".c"),
                   fh : openw(fname),
                   funcName : sconcat("hamil_", hamilLabels[vhamilInd],"_",si,"alpha_quad_",clabels[dir],"_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),

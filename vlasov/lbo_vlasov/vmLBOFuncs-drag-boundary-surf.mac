@@ -1,3 +1,4 @@
+load("vlasov/vlasov/vlasov-basis.mac")$
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac");
 load("core/nodal_operations/nodal_functions.mac")$
@@ -26,7 +27,7 @@ calcVmLBOBoundaryDragUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrde
   if polyOrder = 1 and sdowncase(basisFun) = "tensor" then return(calcLBODragBoundarySurfFactored(dir, fh, funcNm, cdim, vdim)),
 
   /* Load basis of dimensionality requested. */
-  [varsC,bC,varsP,bP] : loadPhaseBasis(basisFun, cdim, vdim, polyOrder),
+  [varsC,bC,varsP,bP] : loadPhaseBasis(vlasovBtype(basisFun, polyOrder), cdim, vdim, polyOrder),
 
   /* Number of basis monomials. */
   NP : length(bP),  NC : length(bC),
@@ -57,10 +58,8 @@ calcVmLBOBoundaryDragUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrde
   /* Surface basis. Equivalent to basis of one lower
      dimensionality without surface variable. */
   if polyOrder=1 then (  /* Force p=1 to use hybrid basis. */
-    bSurf : /* p=1 = TENSOR hybrid (p1 conf x p2 vel, graded ordering) -- the same basis
-       loadPhaseBasis("tensor",...,1) and core gkyl_cart_modal_hybrid use; the
-       retired "hyb" (Serendipity-flavored) mapping has a different mode set. */
-    basisFromVars("tenhyb",surfVars,polyOrder)
+    bSurf : /* p=1: the hybrid of basisFun (tensor or Serendipity, p1 conf x p2 vel). */
+    basisFromVars(vlasovBtype(basisFun, polyOrder),surfVars,polyOrder)
   ) else (
     bSurf : basisFromVars(basisFun,surfVars,polyOrder)
   ),
@@ -124,7 +123,7 @@ calcVmLBOBoundaryDragUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrde
   rcoFac_l : 1.,  rcoFac_r : 1.,
   if polyOrder=1 then (  /* Force p=1 to use hybrid basis. */
     alphaSimp(a) := fullratsimp(a),
-    basisStr : sconcat("hyb_", cdim, "x", vdim, "v"),
+    basisStr : sconcat(vlasovBtype(basisFun, polyOrder), "_", cdim, "x", vdim, "v"),
     /* This subst eliminates the need for another variable, and removes
        the common factor (for p=1) which is not needed to determine sign. */
     rcoFac_l : 1./(content(alphaOrd_l_n[1],alphaDrSurf[0])[1]),
@@ -145,7 +144,7 @@ calcVmLBOBoundaryDragUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrde
   printf(fh, "~%"),
   printf(fh, "  // Project tensor nodal quadrature basis back onto modal basis. ~%"),
   if polyOrder=1 then  /* Force p=1 to use hybrid basis. */
-    printf(fh, "  hyb_~ax~av_p1_vdir_upwind_quad_to_modal(fUpwindQuad, fUpwind); ~%", cdim, vdim)
+    printf(fh, "  ~a_~ax~av_p1_vdir_upwind_quad_to_modal(fUpwindQuad, fUpwind); ~%", vlasovBtype(basisFun, polyOrder), cdim, vdim)
   else
     printf(fh, "  ~a_~ax_p~a_upwind_quad_to_modal(fUpwindQuad, fUpwind); ~%", basisFun, cdim+vdim, polyOrder),
   printf(fh, "~%"),
@@ -201,7 +200,7 @@ calcVmLBOBoundaryDragUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrde
   printf(fh, "~%"),
   printf(fh, "  // Project tensor nodal quadrature basis back onto modal basis. ~%"),
   if polyOrder=1 then  /* Force p=1 to use hybrid basis. */
-    printf(fh, "  hyb_~ax~av_p1_vdir_upwind_quad_to_modal(fUpwindQuad, fUpwind); ~%", cdim, vdim)
+    printf(fh, "  ~a_~ax~av_p1_vdir_upwind_quad_to_modal(fUpwindQuad, fUpwind); ~%", vlasovBtype(basisFun, polyOrder), cdim, vdim)
   else
     printf(fh, "  ~a_~ax_p~a_upwind_quad_to_modal(fUpwindQuad, fUpwind); ~%", basisFun, cdim+vdim, polyOrder),
   printf(fh, "~%"),

@@ -1,3 +1,4 @@
+load("vlasov/vlasov/vlasov-basis.mac")$
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac");
 load("core/recovery.mac")$
@@ -18,7 +19,7 @@ calcBoundaryDiffUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrder) :=
    edgeSurf_incr_c,boundSurf_incr_c,vol_out,diff_out,edge_out,vol_g,side],
 
   /* Load basis of dimensionality requested. */
-  [varsC,bC,varsP,bP] : loadPhaseBasis(basisFun, cdim, vdim, polyOrder),
+  [varsC,bC,varsP,bP] : loadPhaseBasis(vlasovBtype(basisFun, polyOrder), cdim, vdim, polyOrder),
 
   /* Number of basis monomials. */
   NP : length(bP),  NC : length(bC),
@@ -34,7 +35,7 @@ calcBoundaryDiffUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrder) :=
   fSkin_e : doExpand1(fSkin, bP),
   /* Construct the recovery polynomial */
   if polyOrder=1 then /* Force p=1 to mean hybrid. */
-    bType : "hyb"
+    bType : vlasovBtype(basisFun, polyOrder)
   else
     bType : basisFun,
   hl_e : calcRecov2CellGen(bType,surfVar,varsP,polyOrder,dg(makelist(fEdge[i-1],i,1,NP)), dg(makelist(fSkin[i-1],i,1,NP))),
@@ -66,7 +67,7 @@ calcBoundaryDiffUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrder) :=
        nuVtSqSum with a velocity-space operation on fSkin and fEdge, and the two commute (the
        hybrid basis is a product of configuration- and velocity-space bases): sum the
        velocity-space parts g and take one weak product. */
-    bSurf : basisFromVars("tenhyb",surfIntVars,polyOrder),
+    bSurf : basisFromVars(vlasovBtype(basisFun, polyOrder),surfIntVars,polyOrder),
     printf(fh, "  double g[~a] = {0.0}; ~%", NP),
     vol_g : calcInnerProdList(varsP, 1, diff(bP,surfVar,2), fSkin_e),
     for i : 1 thru NP do block([e : float(expand(vol_g[i]))],
@@ -94,10 +95,8 @@ calcBoundaryDiffUpdateInDir(dir, fh, funcNm, cdim, vdim, basisFun, polyOrder) :=
     return(true)
   ),
   if polyOrder=1 then (  /* Force p=1 to use hybrid basis. */
-    bSurf : /* p=1 = TENSOR hybrid (p1 conf x p2 vel, graded ordering) -- the same basis
-       loadPhaseBasis("tensor",...,1) and core gkyl_cart_modal_hybrid use; the
-       retired "hyb" (Serendipity-flavored) mapping has a different mode set. */
-    basisFromVars("tenhyb",surfIntVars,polyOrder)
+    bSurf : /* p=1: the hybrid of basisFun (tensor or Serendipity, p1 conf x p2 vel). */
+    basisFromVars(vlasovBtype(basisFun, polyOrder),surfIntVars,polyOrder)
   ) else (
     bSurf : basisFromVars(basisFun,surfIntVars,polyOrder)
   ),

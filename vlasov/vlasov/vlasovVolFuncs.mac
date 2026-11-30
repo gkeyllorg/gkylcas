@@ -124,7 +124,9 @@ calcHamilVol(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep) := blo
        conf Jacobians remain folded into the stored J_x J_v f. Not applied to the
        phase-space Hamiltonian (rep = "none", canonical-PB). */
     if (rep # "none") then (
-      printf(fh, "  const double *jacob_c~a = &jacob_pos[~a]; ~%", clabels[dir], numJacobNodes*(dir-1)),
+      /* jacob_pos holds cdim*(polyOrder+1) values: the stride is the CONFIGURATION
+         node count (2 for the p=1 hybrids), not numJacobNodes. */
+      printf(fh, "  const double *jacob_c~a = &jacob_pos[~a]; ~%", clabels[dir], (polyOrder+1)*(dir-1)),
       printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_c~a[0]; ~%", clabels[dir], clabels[dir]),
       f_vol_e : jacobConstInv_ci[dir]*f_vol_e
     ),
@@ -196,7 +198,7 @@ calcPhiVol(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep) := block(
     /* Transform the configuration-space gradient of phi to the mapped grid:
        grad_x(phi) = (1/J_x,dir) d/dxi_dir(phi). For the C^0 linear position map
        J_x,dir is the per-cell constant jacob_c<dir>[0]. */
-    printf(fh, "  const double *jacob_c~a = &jacob_pos[~a]; ~%", clabels[dir], numJacobNodes*(dir-1)),
+    printf(fh, "  const double *jacob_c~a = &jacob_pos[~a]; ~%", clabels[dir], (polyOrder+1)*(dir-1)),
     printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_c~a[0]; ~%", clabels[dir], clabels[dir]),
     /* Fold the constant inverse mesh Jacobians directly into the hoisted
        dx/dv prefactor (the cubic velocity rep divides nodally via f_no_J, so

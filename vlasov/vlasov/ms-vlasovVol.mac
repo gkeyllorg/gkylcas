@@ -113,10 +113,11 @@ for bInd : 1 thru length(bName) do (
         close(fh), 
 
         /* Magnetic force with velocity-space Hamiltonian volume component. 
-           Only valid for vdim > 1. The tensor p=1 hybrid kernels of the dense and
-           phase-space Hamiltonians are the nodal ones of vlasov/triads/ms-triadNodal.mac;
-           the sparse ones stay modal (the separable dH/dv keeps them compact). */
-        nodalB : is(bName[bInd] = "tensor") and is(polyOrder = 1),
+           Only valid for vdim > 1. The p=1 (hybrid, tensor or Serendipity) kernels of
+           the dense and phase-space Hamiltonians are the nodal ones of
+           vlasov/triads/ms-triadNodal.mac; the sparse ones stay modal (the separable
+           dH/dv keeps them compact). */
+        nodalB : is(polyOrder = 1),
         if (v = 2) then (
           if not nodalB then (
             fname : sconcat("~/max-out/vlasov_Bz_hamil_vel_dense_vol_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".c"),
@@ -323,11 +324,11 @@ for bInd : 1 thru length(bName) do (
       if (c+v>5 and maxPolyOrderB > 1) then maxPolyOrderB : 1,
       for polyOrder : minPolyOrderB thru maxPolyOrderB do (
         /* Phase-space Hamiltonian volume component. RULE: hamil_phase at
-           c+v>=5 (2x3v, 3x3v) is p=1 ONLY (ser pure p1, tensor p1 hybrid);
-           phase p2 exists only at c+v<5. The tensor p=1 hybrid kernels are the
-           nodal ones of vlasov/triads/ms-triadNodal.mac. */
+           c+v>=5 (2x3v, 3x3v) is p=1 ONLY (the hybrids); phase p2 exists only
+           at c+v<5. The p=1 (hybrid) kernels are the nodal ones of
+           vlasov/triads/ms-triadNodal.mac. */
         if ((bName[bInd] = "ser" or bName[bInd] = "tensor") and not(c+v>=5 and polyOrder>1)
-            and not(bName[bInd] = "tensor" and polyOrder = 1)) then (
+            and not(polyOrder = 1)) then (
           fname : sconcat("~/max-out/vlasov_hamil_phase_vol_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".c"),
           fh : openw(fname),
           funcName : sconcat("vlasov_hamil_phase_vol_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
