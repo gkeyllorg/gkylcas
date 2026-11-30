@@ -1,20 +1,18 @@
-/* Generate the triad kernels with NODAL Poisson-tensor storage (tensor hybrid p=1
-   basis, C^1 cubic velocity map) for the sparse ("vel_sparse") and dense
+/* Generate the triad kernels with NODAL Poisson-tensor storage (p=1 hybrid bases:
+   tensor hybrid with the C^1 cubic velocity map, *_tensor_p1, and Serendipity hybrid
+   with the C^0 linear one, *_ser_p1) for the sparse ("vel_sparse") and dense
    ("vel_dense") velocity Hamiltonians and the phase-space Hamiltonian ("phase", GR
    triads): the volume kernels (one-dimensional velocity tables built once per cell,
    then one velocity-space update per configuration-space Gauss-Legendre node, see
    triadNodalVolFuncs.mac), the configuration- and velocity-direction surface force
    producers (triadNodalSurfFuncs.mac), and their header. In 1V sparse and dense are
    identical and only the dense kernels are generated (the kernel tables alias them).
-   Also the canonical-PB phase-space Hamiltonian volume kernels of the tensor p=1
-   hybrid basis (vlasov_hamil_phase_vol_*_tensor_p1, declared in gkyl_vlasov_kernels.h),
-   from the same generator with the canonical bracket, and the magnetic-field force
-   volume kernels (vlasov_B<d>_hamil_<rep>_vol_*_tensor_p1).
-   The same kernel set for the Serendipity hybrid (*_ser_p1, C^0 linear velocity map):
-   the volume kernels of triadNodalSerVolFuncs.mac (velocity operator sparse on the
-   Serendipity p=2 velocity basis), the surface producers shared with the tensor hybrid. */
+   Also the canonical-PB phase-space Hamiltonian volume kernels of the p=1 hybrids
+   (vlasov_hamil_phase_vol_*_p1, declared in gkyl_vlasov_kernels.h), from the same
+   generator with the canonical bracket, and the magnetic-field force volume kernels
+   (vlasov_B<d>_hamil_<rep>_vol_*_p1). Both bases use the same generators (the
+   Serendipity velocity functions are a subset of the tensor degree tuples). */
 load("vlasov/triads/triadNodalVolFuncs.mac")$
-load("vlasov/triads/triadNodalSerVolFuncs.mac")$
 load("vlasov/triads/triadNodalSurfFuncs.mac")$
 
 /* [cdim, vdim] combinations of the triads (cdim <= vdim). */
@@ -37,9 +35,8 @@ for bn in nodalBases do for cv in cvList do block([c, v],
   for hr in hamilReps do if genRep(hr, v) then (
     disp(volName(hr, c, v, bn)),
     fh : openw(sconcat("~/max-out/", volName(hr, c, v, bn), ".c")),
-    if bn = "ser" then calcTriadNodalSerVol(fh, volName(hr, c, v, bn), c, v, hr, false)
-    elseif hr = "vel_sparse" then calcTriadNodalVolCell(fh, volName(hr, c, v, bn), c, v)
-    else calcTriadNodalVolCellModes(fh, volName(hr, c, v, bn), c, v, hr, false),
+    if hr = "vel_sparse" then calcTriadNodalVolCell(fh, volName(hr, c, v, bn), c, v, bn)
+    else calcTriadNodalVolCellModes(fh, volName(hr, c, v, bn), c, v, hr, false, bn),
     close(fh),
     for ht in hoTags do (
       for d : 1 thru c do (
@@ -59,18 +56,17 @@ for bn in nodalBases do for cv in cvList do block([c, v],
 )$
 
 /* Canonical-PB phase-space Hamiltonian volume kernels (every cdim, vdim of the
-   canonical-PB tensor p=1 kernel tables, including 2x1v). */
+   canonical-PB p=1 kernel tables, including 2x1v). */
 for bn in nodalBases do for cv in [[1,1], [2,1], [1,2], [2,2], [1,3], [2,3], [3,3]] do block([nm],
   nm : sconcat("vlasov_hamil_phase_vol_", cv[1], "x", cv[2], "v_", bn, "_p1"),
   disp(nm),
   fh : openw(sconcat("~/max-out/", nm, ".c")),
-  if bn = "ser" then calcTriadNodalSerVol(fh, nm, cv[1], cv[2], "phase", true)
-  else calcTriadNodalVolCellModes(fh, nm, cv[1], cv[2], "phase", true),
+  calcTriadNodalVolCellModes(fh, nm, cv[1], cv[2], "phase", true, bn),
   close(fh)
 )$
 
-/* Magnetic-field force volume kernels of the tensor p=1 hybrid basis for the dense velocity
-   and phase-space Hamiltonians (vlasov_B<d>_hamil_<rep>_vol_*_tensor_p1, declared in
+/* Magnetic-field force volume kernels of the p=1 hybrids for the dense velocity
+   and phase-space Hamiltonians (vlasov_B<d>_hamil_<rep>_vol_*_p1, declared in
    gkyl_vlasov_kernels.h): Bz in 2V, Bx, By, Bz in 3V. The sparse velocity Hamiltonian ones
    are the modal kernels of vlasov/vlasov/ms-vlasovVol.mac. */
 for bn in nodalBases do for cv in [[1,2], [2,2], [1,3], [2,3], [3,3]] do
@@ -79,8 +75,7 @@ for bn in nodalBases do for cv in [[1,2], [2,2], [1,3], [2,3], [3,3]] do
       nm : sconcat("vlasov_B", dirLabels[Bdir], "_hamil_", hr, "_vol_", cv[1], "x", cv[2], "v_", bn, "_p1"),
       disp(nm),
       fh : openw(sconcat("~/max-out/", nm, ".c")),
-      if bn = "ser" then calcTriadNodalSerBVol(fh, nm, cv[1], cv[2], hr, Bdir)
-      else calcTriadNodalBVol(fh, nm, cv[1], cv[2], hr, Bdir),
+      calcTriadNodalBVol(fh, nm, cv[1], cv[2], hr, Bdir, bn),
       close(fh)
     )$
 
