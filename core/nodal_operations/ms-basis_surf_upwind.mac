@@ -46,10 +46,10 @@ minVdim      : [minVdim_Ser, minVdim_Tensor]$
 maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
 maxVdim      : [maxVdim_Ser, maxVdim_Tensor]$
 
-bNameHyb   : ["hyb","gkhyb"]$
-minCdimHyb : [minCdim_hyb, minCdim_gkhyb]$
-maxCdimHyb : [maxCdim_hyb, maxCdim_gkhyb]$
-vDims      : [vDims_hyb, vDims_gkhyb]$
+bNameHyb   : ["hyb","serhyb","gkhyb"]$
+minCdimHyb : [minCdim_hyb, minCdim_hyb, minCdim_gkhyb]$
+maxCdimHyb : [maxCdim_hyb, maxCdim_hyb, maxCdim_gkhyb]$
+vDims      : [vDims_hyb, vDims_hyb, vDims_gkhyb]$
 
 genSurfUpdwindQuadToModalKernel(cdim, vdim, basisName, pOrder) := block(
   [pdim,vars,basis,surfNodes,numNodes,f_e,xv,surfVars,
@@ -128,6 +128,10 @@ genSurfUpdwindQuadToModalKernelHyb(cdim, vdim, basisName) := block(
     [varsc,basisc,varsp,basisp] : loadTensorHybridBasis(basisName, cdim, vdim),
     dirlabels : ["xdir","vdir"],
     dims      : [cdim,cdim+vdim]
+  ) elseif basisName = "serhyb" then (
+    [varsc,basisc,varsp,basisp] : loadSerHybridBasis(cdim, vdim),
+    dirlabels : ["xdir","vdir"],
+    dims      : [cdim,cdim+vdim]
   ) elseif basisName = "gkhyb" then (
     [varsc,basisc,varsp,basisp,vsub] : loadGkBasis(basisName, cdim, vdim, 1),
     dirlabels : ["xdir","vpardir","mudir"],
@@ -145,7 +149,8 @@ genSurfUpdwindQuadToModalKernelHyb(cdim, vdim, basisName) := block(
     surf_cdim : cdim,  surf_vdim : vdim,
     if dcurr = 1 then (surf_cdim : cdim-1) else (surf_vdim : vdim-1),
     /* Surface nodes given by tensor product of Gauss-Legendre quadrature points. */
-    if basisName = "hyb" then (
+    if basisName = "hyb" or basisName = "serhyb" then (
+      /* 2 conf x 3 vel Gauss-Legendre nodes (the p=1 LBO surface quadrature). */
       surfNodes : gaussOrdHyb(1+1, surf_cdim, surf_vdim)
     ) elseif basisName = "tenhyb" then (
       surfNodes : gaussOrdTenHyb(2, 4, surf_cdim, surf_vdim)

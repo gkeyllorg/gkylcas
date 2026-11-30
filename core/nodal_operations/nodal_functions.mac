@@ -60,9 +60,8 @@ calcBasisNodToModWithNodes(basisType, dim, p, nodes) := block(
 )$
 calcBasisNodToModWithNodesHyb(basisType, cdim, vdim, nodes) := block(
   [varsC,bC,basis,vars,vSub,basisNodToMod],
-  if basisType = "hyb" then (
-    [varsC,bC,vars,basis] : loadPhaseBasis("ser", cdim, vdim, 1)
-  ) elseif basisType = "tenhyb" then (
+  /* The bare "hyb" (which loaded pure Ser p1 here) is retired: name the hybrid. */
+  if basisType = "tenhyb" then (
     [varsC,bC,vars,basis] : loadTensorHybridBasis(basisType, cdim, vdim)
   ) elseif basisType = "serhyb" then (
     [varsC,bC,vars,basis] : loadSerHybridBasis(cdim, vdim)
