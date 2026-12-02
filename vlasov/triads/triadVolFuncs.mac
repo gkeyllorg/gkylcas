@@ -315,7 +315,7 @@ calcHamilVolNonCanonicalAlphaPreComp(fh, funcNm, cdim, vdim, basisFun, polyOrder
   printf(fh, "#include <gkyl_nc_hamil_gen_vol_comps_kernels.h> ~%"),
   printf(fh, "#include <gkyl_vlasov_kernels.h> ~%"),
 
-  funcNameDot : sconcat("dot_pb_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+  funcNameDot : sconcat("dot_pb_", cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),
   /* GKYL_NOINLINE: these helpers are called NP x (partner classes) times per
      direction; inlined into the wrapper they blow up the loop vectorizer's
      compile time (1108 s vs 4 s at -O3 for the 2x3v tensor wrapper). */
@@ -339,9 +339,9 @@ calcHamilVolNonCanonicalAlphaPreComp(fh, funcNm, cdim, vdim, basisFun, polyOrder
   const double *jacob_pos, const double *jacob_vel, const double *poisson_tensor_conf, const double *hamil, const double *f,
   const double *f_no_J, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
  
-  funcNameComputePiDh : sconcat("vlasov_nc_hamil_", hamilLabel, "_vol_alpha_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+  funcNameComputePiDh : sconcat("vlasov_nc_hamil_", hamilLabel, "_vol_alpha_", cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),
 
-  if (vlasovVelMapRep(bName[bInd]) = "linear") then (
+  if (vlasovVelMapRep(basisFun) = "linear") then (
     /* ---- C^0 linear map (ser): original single-block flow, contraction
        with f (constant Jacobians ride inside alpha/comps). ---- */
     printf(fh, "  double alphai[~a] = {0.0}; ~%", length(bP)),
@@ -354,7 +354,7 @@ calcHamilVolNonCanonicalAlphaPreComp(fh, funcNm, cdim, vdim, basisFun, polyOrder
     printf(fh, "    // Compute the modal basis backet coeffcients, accumulate the outputs ~%"),
     for component : 1 thru NP do (
       printf(fh, "    ~a(bracket_w_Hi); ~%", funcNameZero),
-      funcNameBracket : sconcat("vlasov_nc_hamil_gen_vol_comp", (component -1),"_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+      funcNameBracket : sconcat("vlasov_nc_hamil_gen_vol_comp", (component -1),"_", cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),
       printf(fh, "    ~a(w, dxv, dir, jacob_pos, jacob_vel, alphai, bracket_w_Hi); ~%", funcNameBracket),
       printf(fh, "    ~a(f, bracket_w_Hi, &out[~a]); ~%", funcNameDot, component-1),
       flush_output(fh)
@@ -372,7 +372,7 @@ calcHamilVolNonCanonicalAlphaPreComp(fh, funcNm, cdim, vdim, basisFun, polyOrder
        both blocks of a pair from ONE projected momentum factor (see the
        antisymmetry note in triadVolHelperFuncs.mac) => H conserved exactly. ---- */
     block([f_e, fl, fmul_ne, f_c, fJ_e, clst_J, fS_nm, i1, k1],
-      [bV_vi, NV_1D, jacobNodes, numJacobNodes, jacobNodes_vi, basisNodal_vi] : loadVelJacobianBasis(vlasovPVel(bName[bInd], polyOrder)),
+      [bV_vi, NV_1D, jacobNodes, numJacobNodes, jacobNodes_vi, basisNodal_vi] : loadVelJacobianBasis(vlasovPVel(basisFun, polyOrder)),
       for d : 1 thru vdim do printf(fh, "  const double *jacob_v~a = &jacob_vel[~a]; ~%", clabels[d], numJacobNodes*(d-1)),
       clst_J : append(makelist(arraymake(jacob_vx,[i-1]), i, 1, numJacobNodes),
                       makelist(arraymake(jacob_vy,[i-1]), i, 1, numJacobNodes),
@@ -442,7 +442,7 @@ calcHamilVolNonCanonicalAlphaPreComp(fh, funcNm, cdim, vdim, basisFun, polyOrder
           printf(fh, "    for (int i = 0; i<~a; ++i) alphai[i] = 0.0; ~%", pdim*NP),
           printf(fh, "    ~a(w, dxv, dir, vmap, jacob_pos, jacob_vel, poisson_tensor_conf, hamil, alphai); ~%", funcNameComputePiDh),
           for component : 1 thru NP do (
-            funcNameBracket : sconcat("vlasov_nc_hamil_gen_vol_comp", (component -1),"_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+            funcNameBracket : sconcat("vlasov_nc_hamil_gen_vol_comp", (component -1),"_", cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),
             for cls in classes do (
               printf(fh, "    ~a(bracket_w_Hi); ~%", funcNameZero),
               printf(fh, "    ~a(w, dxv, dir, jacob_pos, jacob_vel, &alphai[~a], bracket_w_Hi); ~%", funcNameBracket, cls[1]*NP),

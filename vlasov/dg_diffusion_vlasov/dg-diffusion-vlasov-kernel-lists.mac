@@ -1,0 +1,83 @@
+/* The Vlasov diffusion kernels that exist: one list per generating driver.
+
+   Each driver generates exactly its list, and ms-dg_diffusion_vlasov-header.mac
+   declares exactly these lists in gkyl_dg_diffusion_vlasov_kernels.h, so the
+   header and the kernels cannot drift apart:
+     dgDiffusionVlasovVolKernels()          -> ms-dg_diffusion_vlasov-vol.mac
+     dgDiffusionVlasovSurfKernels()         -> ms-dg_diffusion_vlasov-surf.mac
+     dgDiffusionVlasovBoundarySurfKernels() -> ms-dg_diffusion_vlasov-boundary-surf.mac
+
+   A kernel is a record [family, name, file, ...]: family selects the generating
+   function and the declaration, file is the kernel file (without .c) that holds
+   it, several kernels sharing one file, in list order. Then
+     volume ("vol"):              [cdim, basis, polyOrder, diffOrder, constCoeff, dirs]
+     surface ("surf"),
+     boundary ("boundary_surf"):  [dir, cdim, vdim, basis, polyOrder, diffOrder, constCoeff]
+   with diffOrder the order of the diffusion operator (2, 4, 6), constCoeff true
+   for a constant and false for a spatially varying coefficient, dirs the list of
+   configuration-space directions (indices) the volume kernel sums over and dir
+   the surface direction. Diffusion acts in configuration space only, so the
+   volume kernels do not depend on vdim. Serendipity p = 1 is the Serendipity
+   hybrid and tensor p = 1 the tensor hybrid (p = 2 velocity basis in both). */
+
+/* [basis, polyOrders]: Serendipity p = 1 and 2, the tensor hybrid. */
+diffBases : [["ser", [1, 2]], ["tensor", [1]]]$
+
+/* Diffusion orders: up to the sixth with p > 1, up to the fourth at p = 1. */
+diffOrders(p) := if (p > 1) then [2, 4, 6] else [2, 4]$
+
+/* Coefficient types (constCoeff): spatially varying coefficients for second
+   order diffusion only (no inhomogeneous hyperdiffusion). */
+diffCoeffTypes(diffOrder) := if (diffOrder > 2) then [true] else [true, false]$
+
+diffCoeffLabel(constCoeff) := if constCoeff then "constcoeff" else "varcoeff"$
+
+/* Nonempty subsets of the directions 1..cdim, in Maxima's set order
+   ([1], [1,2], [1,2,3], [1,3], [2], [2,3], [3] in 3x). */
+diffDirCombos(cdim) := sublist(map(listify, listify(powerset(setify(makelist(i, i, 1, cdim))))),
+  lambda([s], length(s) > 0))$
+
+/* Volume kernels (CFL frequency of the diffusion in the directions dirs). */
+dgDiffusionVlasovVolKernels() := block([out, bp, b, ps, p, c, dO, file, cc, dirs, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for bp in diffBases do (
+    [b, ps] : bp,
+    for c : 1 thru 3 do for p in ps do (
+      for dO in diffOrders(p) do (
+        file : sconcat("dg_diffusion_vlasov_order", dO, "_vol_", c, "x_", b, "_p", p),
+        for cc in diffCoeffTypes(dO) do (
+          for dirs in diffDirCombos(c) do
+            out : endcons(["vol", sconcat(file, "_", diffCoeffLabel(cc), "_diffdirs", apply(sconcat, map(lambda([d], clab[d]), dirs))),
+              file, c, b, p, dO, cc, dirs], out)
+        )
+      )
+    )
+  ),
+  out
+)$
+
+/* Surface (family fam: "surf" or "boundary_surf") kernels in the
+   configuration-space directions, cdim = 1 and 2 only (no 3x3v surface kernels). */
+dgDiffusionVlasovSurfKernelsOf(fam) := block([out, bp, b, ps, p, c, v, dir, dO, file, cc, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for bp in diffBases do (
+    [b, ps] : bp,
+    for p in ps do for c : 1 thru 2 do (
+      for v : c thru 3 do (
+        for dir : 1 thru c do (
+          for dO in diffOrders(p) do (
+            file : sconcat("dg_diffusion_vlasov_order", dO, "_", fam, clab[dir], "_", c, "x", v, "v_", b, "_p", p),
+            for cc in diffCoeffTypes(dO) do
+              out : endcons([fam, sconcat(file, "_", diffCoeffLabel(cc)), file, dir, c, v, b, p, dO, cc], out)
+          )
+        )
+      )
+    )
+  ),
+  out
+)$
+
+dgDiffusionVlasovSurfKernels() := dgDiffusionVlasovSurfKernelsOf("surf")$
+dgDiffusionVlasovBoundarySurfKernels() := dgDiffusionVlasovSurfKernelsOf("boundary_surf")$

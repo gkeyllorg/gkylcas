@@ -1,0 +1,75 @@
+/* The DG Euler and isothermal Euler kernels that exist: one list per
+   generating driver. iso selects the isothermal kernels.
+     eulerVolKernels(iso)           -> ms-fluid-euler-vol.mac (Euler)
+     eulerSurfKernels(iso)          -> ms-fluid-euler-surf.mac (Euler)
+     eulerBoundarySurfKernels(iso)  -> ms-fluid-euler-boundary-surf.mac (both)
+     fluidPressureKernels(iso)      -> ms-fluid-vars-pressure.mac (Euler)
+     fluidSourceKernels(iso)        -> ms-fluid-vars-source.mac (Euler)
+     fluidLimiterKernels(iso)       -> ms-fluid-vars-limiter.mac (Euler)
+     fluidPositivityKernels(iso)    -> ms-fluid-vars-positivity.mac (Euler)
+     fluidUKernels()                -> ms-fluid-vars-u.mac
+     fluidKEKernels()               -> ms-fluid-vars-ke.mac
+     fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
+   ms-fluid-iso-euler.mac generates the isothermal kernels of all but
+   eulerBoundarySurfKernels; the flow velocity, kinetic energy and integrated
+   variables do not read the energy and serve both systems. Each driver
+   generates exactly its lists, and ms-fluid-euler-header.mac declares exactly
+   them (gkyl_euler_kernels.h and gkyl_iso_euler_kernels.h), so the headers and
+   the kernels cannot drift apart. The special relativistic Euler and the
+   fluid-EM coupling kernels (ms-fluid-sr-euler.mac, ms-fluid-em-coupling.mac)
+   are declared by their own drivers, in the loop that generates them.
+
+   A kernel is the record [family, name, dir, c, basis, polyOrder, iso]: family
+   selects the generating function and the declaration, dir the direction of a
+   surface or limiter kernel (0 for none). */
+
+/* Configuration spaces [basis, c, p]: Serendipity p = 1 to 3 in 1x and p = 1
+   in 2x and 3x, tensor p = 2 in 2x. */
+fluidConfSpaces() := [["ser", 1, 1], ["ser", 1, 2], ["ser", 1, 3], ["ser", 2, 1], ["ser", 3, 1], ["tensor", 2, 2]]$
+
+/* Name heads: [iso_]euler_<x> and fluid_vars_[iso_]<x>. */
+eulerHead(x, iso) := sconcat(if iso then "iso_" else "", "euler_", x)$
+fluidVarsHead(x, iso) := sconcat("fluid_vars_", if iso then "iso_" else "", x)$
+
+/* Record of the kernel <head><x|y|z>_<c>x_<basis>_p<p> (no direction label for dir = 0)
+   on the configuration space cs = [basis, c, p]. */
+fluidRecord(fam, head, dir, cs, iso) := block([b, c, p],
+  [b, c, p] : cs,
+  [fam, sconcat(head, if (dir = 0) then "" else ["x", "y", "z"][dir], "_", c, "x_", b, "_p", p), dir, c, b, p, iso]
+)$
+
+/* Headers group the kernels by configuration space [basis, c, p]. */
+fluidKernelGroup(k) := [k[5], k[4], k[6]]$
+
+/* One kernel per configuration space of each family in fams = [[family, head], ...]. */
+fluidCellKernels(fams, iso) := block([out, cs, fam],
+  out : [],
+  for cs in fluidConfSpaces() do
+    for fam in fams do out : endcons(fluidRecord(fam[1], fam[2], 0, cs, iso), out),
+  out
+)$
+
+/* One kernel per configuration space and direction of each family in fams. */
+fluidDirKernels(fams, iso) := block([out, cs, dir, fam],
+  out : [],
+  for cs in fluidConfSpaces() do
+    for dir : 1 thru cs[2] do
+      for fam in fams do out : endcons(fluidRecord(fam[1], fam[2], dir, cs, iso), out),
+  out
+)$
+
+eulerVolKernels(iso) := fluidCellKernels([["vol", eulerHead("vol", iso)]], iso)$
+eulerSurfKernels(iso) := fluidDirKernels([["surf", eulerHead("surf", iso)]], iso)$
+/* Absorbing wall: the wall flux and the surface increments of the boundary cell. */
+eulerBoundarySurfKernels(iso) := fluidDirKernels([["wall_flux", eulerHead("wall_flux", iso)],
+                                                  ["boundary_surf", eulerHead("boundary_surf", iso)]], iso)$
+fluidPressureKernels(iso) := fluidCellKernels([["pressure", fluidVarsHead("pressure", iso)]], iso)$
+fluidSourceKernels(iso) := fluidCellKernels([["source", fluidVarsHead("source", iso)],
+                                             ["em_source", fluidVarsHead("em_source", iso)]], iso)$
+fluidLimiterKernels(iso) := fluidDirKernels([["limiter", fluidVarsHead("limiter", iso)]], iso)$
+/* Vertex positivity limiter: Serendipity p = 1 only. */
+fluidPositivityKernels(iso) := sublist(fluidCellKernels([["positivity", fluidVarsHead("positivity", iso)]], iso),
+                                       lambda([k], k[5] = "ser" and k[6] = 1))$
+fluidUKernels() := fluidCellKernels([["u_set", "fluid_vars_u_set"], ["u_copy", "fluid_vars_u_copy"]], false)$
+fluidKEKernels() := fluidCellKernels([["ke", "fluid_vars_ke"]], false)$
+fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$

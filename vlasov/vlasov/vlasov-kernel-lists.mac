@@ -1,0 +1,248 @@
+/* The Vlasov kernels that exist: one list per generating driver, and the
+   phase-space helpers the lists share (vlasov-flux-kernel-lists.mac uses them
+   too).
+
+   Each driver generates exactly its list, and the header generators declare
+   exactly these lists, so headers and kernels cannot drift apart:
+     vlasovVolKernels()            -> vlasov/ms-vlasovVol.mac
+     vlasovSurfKernels()           -> vlasov/ms-vlasovSurf.mac
+     vlasovBoundarySurfKernels()   -> vlasov/ms-vlasovBoundarySurf.mac
+     vlasovDivideJvelKernels()     -> vlasov/ms-vlasovDivideJvel.mac
+     vlasovHamilKernels()          -> vlasov/ms-vlasovHamil.mac
+     vlasovRadKernels()            -> vlasov/ms-vlasovRad.mac
+     triadVolKernels()             -> triads/ms-triadVol.mac
+     triadSurfKernels()            -> triads/ms-triadSurf.mac
+     triadBoundarySurfKernels()    -> triads/ms-triadBoundarySurf.mac
+     triadNodalVlasovVolKernels()  -> triads/ms-triadNodal.mac
+     triadNodalKernels()           -> triads/ms-triadNodal.mac
+   ms-vlasov-header.mac declares all but the last in gkyl_vlasov_kernels.h;
+   ms-triadNodal.mac declares triadNodalKernels() in
+   gkyl_vlasov_triad_nodal_kernels.h.
+
+   A kernel is the record [family, name, dir, c, v, basis, polyOrder, ho, rep]:
+     family  selects the generating function and the declaration,
+     dir     the surface direction (x, y, z or vx, vy, vz, by family) or the
+             magnetic-field component of a B_vol kernel; 0 for neither,
+     c       0 for the velocity-only kernels,
+     ho      true for the higher-order (four-point) velocity quadrature,
+     rep     the Hamiltonian representation (vel_dense, vel_sparse, phase),
+             "" for families without one.
+   Serendipity p = 1 is the Serendipity hybrid and tensor p = 1 the tensor
+   hybrid (p = 2 velocity basis in both). */
+
+/* Phase spaces [basis, c, v, p] for 1 <= c <= v <= 3 (plus 2x1v when
+   with2x1v). minP and maxP give the polynomial orders per basis; p goes up to 3
+   at v = 1 when p3at1v, and only p = 1 exists above five dimensions. */
+vlasovPhaseSpaces(bases, minP, maxP, with2x1v, p3at1v) := block([out, bInd, c, v, pMax, p],
+  out : [],
+  for bInd : 1 thru length(bases) do (
+    for c : 1 thru 3 do (
+      for v : (if (with2x1v and c = 2) then 1 else c) thru 3 do (
+        pMax : maxP[bInd],
+        if (p3at1v and v = 1) then pMax : 3,
+        if (c+v > 5 and pMax > 1) then pMax : 1,
+        for p : minP[bInd] thru pMax do out : endcons([bases[bInd], c, v, p], out)
+      )
+    )
+  ),
+  out
+)$
+
+/* Velocity spaces [basis, v, p] of the velocity-only kernels: p = 2, and p = 3
+   at v = 1. They start at p = 2 because every species' velocity basis is at
+   least p = 2 (the p = 1 hybrids have p = 2 velocity bases). */
+vlasovVelocitySpaces() := block([out, b, v, p],
+  out : [],
+  for b in ["ser", "tensor"] do
+    for v : 1 thru 3 do
+      for p : 2 thru (if v = 1 then 3 else 2) do out : endcons([b, v, p], out),
+  out
+)$
+
+/* Velocity quadrature variants [name prefix, ho]: lo and ho_ for Serendipity
+   and the tensor hybrid; tensor p > 1 has only the four-point quadrature, with
+   no prefix. */
+vlasovQuadVariants(b, p) := if (b = "tensor" and p > 1) then [["", true]] else [["", false], ["ho_", true]]$
+
+/* Magnetic-field components with a force: Bz needs two velocity dimensions,
+   Bx and By three. */
+vlasovBdirs(v) := if (v = 3) then [1, 2, 3] elseif (v = 2) then [3] else []$
+
+/* Kernel name: <head><direction>_<c>x<v>v_<basis>_p<p> ("" direction for none). */
+vlasovKernelName(head, dirLabel, c, v, b, p) := sconcat(head, dirLabel, "_", c, "x", v, "v_", b, "_p", p)$
+
+/* Headers group the kernels by phase space [basis, c, v, p]. */
+vlasovKernelGroup(k) := [k[6], k[4], k[5], k[7]]$
+
+/* Volume kernels: velocity-space Hamiltonian streaming and the forces. */
+vlasovVolKernels() := block([out, ps, b, c, v, p, rep, Bdir, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    /* In 1V the sparse (separable) Hamiltonian is the dense one (the kernel
+       tables alias it). */
+    for rep in (if (v > 1) then ["vel_dense", "vel_sparse"] else ["vel_dense"]) do
+      out : endcons(["hamil_vel_vol", vlasovKernelName(sconcat("vlasov_hamil_", rep, "_vol"), "", c, v, b, p), 0, c, v, b, p, false, rep], out),
+    out : endcons(["phi_vol", vlasovKernelName("vlasov_phi_vol", "", c, v, b, p), 0, c, v, b, p, false, ""], out),
+    out : endcons(["E_vol", vlasovKernelName("vlasov_E_vol", "", c, v, b, p), 0, c, v, b, p, false, ""], out),
+    /* Magnetic force. At p = 1 the dense and phase-space ones are the nodal
+       kernels of triadNodalVlasovVolKernels(). The phase-space one has no tensor
+       p > 1 (cubic) representation, and at five and six dimensions its
+       full-phase-space inner products are too costly to generate. */
+    for Bdir in vlasovBdirs(v) do
+      for rep in ["vel_dense", "vel_sparse", "phase"] do
+        if (rep = "vel_sparse") or (rep = "vel_dense" and p > 1)
+           or (rep = "phase" and p > 1 and b = "ser" and c+v < 5) then
+          out : endcons(["B_vol", vlasovKernelName(sconcat("vlasov_B", clab[Bdir], "_hamil_", rep, "_vol"), "", c, v, b, p),
+            Bdir, c, v, b, p, false, rep], out),
+    out : endcons(["rad_vol", vlasovKernelName("vlasov_rad_vol", "", c, v, b, p), 0, c, v, b, p, false, ""], out),
+    /* Phase-space Hamiltonian streaming: Serendipity p > 1 below five dimensions
+       (p = 1: the nodal kernels; no tensor p > 1 representation). */
+    if (b = "ser" and p > 1 and c+v < 5) then
+      out : endcons(["hamil_phase_vol", vlasovKernelName("vlasov_hamil_phase_vol", "", c, v, b, p), 0, c, v, b, p, false, "phase"], out)
+  ),
+  out
+)$
+
+/* Surface kernels: configuration-space streaming of the velocity-space
+   Hamiltonians and the velocity-direction from-flux consumers. With
+   boundary = true, the boundary-surface twins of ms-vlasovBoundarySurf.mac.
+   (No phase-space Hamiltonian streaming here: canonical-PB models stream
+   through the configuration-direction flux kernels and the from-flux
+   consumers of triadSurfKernels().) */
+vlasovSurfKernelsOf(boundary) := block([out, ps, b, c, v, p, dir, rep, qv, clab, vlab, hamilHead, surfFam, surfHead],
+  out : [],
+  clab : ["x", "y", "z"],
+  vlab : ["vx", "vy", "vz"],
+  [hamilHead, surfFam, surfHead] : if boundary then ["_boundary_surf", "boundary_surfv", "vlasov_boundary_"]
+                                   else ["_surf", "surfv", "vlasov_"],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    /* Streaming along x only in 2x1v (one velocity dimension); sparse only at v > 1. */
+    for dir : 1 thru min(c, v) do
+      for rep in (if (v > 1) then ["vel_dense", "vel_sparse"] else ["vel_dense"]) do
+        out : endcons([if boundary then "hamil_vel_boundary_surf" else "hamil_vel_surf",
+          vlasovKernelName(sconcat("vlasov_hamil_", rep, hamilHead), clab[dir], c, v, b, p), dir, c, v, b, p, false, rep], out),
+    for dir : 1 thru v do
+      for qv in vlasovQuadVariants(b, p) do
+        out : endcons([surfFam, vlasovKernelName(sconcat(surfHead, qv[1], "surf"), vlab[dir], c, v, b, p), dir, c, v, b, p, qv[2], ""], out)
+  ),
+  out
+)$
+vlasovSurfKernels() := vlasovSurfKernelsOf(false)$
+vlasovBoundarySurfKernels() := vlasovSurfKernelsOf(true)$
+
+/* Division of J f by the velocity-map Jacobian and its inverse. */
+vlasovDivideJvelKernels() := block([out, ps, b, c, v, p],
+  out : [],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    out : endcons(["divide_Jv", vlasovKernelName("vlasov_divide_Jv", "", c, v, b, p), 0, c, v, b, p, false, ""], out),
+    out : endcons(["rescale_Jv", vlasovKernelName("vlasov_rescale_Jv", "", c, v, b, p), 0, c, v, b, p, false, ""], out)
+  ),
+  out
+)$
+
+/* Velocity-space Hamiltonians (non-relativistic and special-relativistic). */
+vlasovHamilKernels() := block([out, vs, b, v, p, fam],
+  out : [],
+  for vs in vlasovVelocitySpaces() do (
+    [b, v, p] : vs,
+    for fam in ["hamil_default", "hamil_sr"] do
+      out : endcons([fam, sconcat(fam, "_", v, "v_", b, "_p", p), 0, 0, v, b, p, false, ""], out)
+  ),
+  out
+)$
+
+/* Radiation drag (Compton and curvature). */
+vlasovRadKernels() := block([out, vs, b, v, p, fam],
+  out : [],
+  for vs in vlasovVelocitySpaces() do (
+    [b, v, p] : vs,
+    for fam in ["rad_compton", "rad_curvature"] do
+      out : endcons([fam, sconcat(fam, "_", v, "v_", b, "_p", p), 0, 0, v, b, p, false, ""], out)
+  ),
+  out
+)$
+
+/* Non-canonical (triad) volume kernels: Serendipity p = 2 only (the p = 1
+   hybrids use the nodal kernels of triadNodalKernels()); vel_sparse only at
+   v > 1, phase at most four dimensions. */
+triadVolKernels() := block([out, ps, b, c, v, p, rep],
+  out : [],
+  for ps in vlasovPhaseSpaces(["ser"], [2], [2], false, false) do (
+    [b, c, v, p] : ps,
+    for rep in ["vel_dense", "vel_sparse", "phase"] do
+      if not(rep = "vel_sparse" and v = 1) and not(rep = "phase" and c+v >= 5) then
+        out : endcons(["nc_hamil_vol", vlasovKernelName(sconcat("vlasov_nc_hamil_", rep, "_vol"), "", c, v, b, p), 0, c, v, b, p, false, rep], out)
+  ),
+  out
+)$
+
+/* Configuration-direction from-flux consumers (Hamiltonian-agnostic): the
+   Serendipity p <= 2 and tensor hybrid phase spaces of the configuration-direction
+   fluxes (triadConfFluxKernels()). With boundary = true, the boundary-surface
+   twins of ms-triadBoundarySurf.mac. */
+triadSurfKernelsOf(boundary) := block([out, ps, b, c, v, p, dir, qv, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 1], false, false) do (
+    [b, c, v, p] : ps,
+    for dir : 1 thru c do
+      for qv in vlasovQuadVariants(b, p) do
+        out : endcons([if boundary then "boundary_surf" else "surf",
+          vlasovKernelName(sconcat(if boundary then "vlasov_boundary_" else "vlasov_", qv[1], "surf"), clab[dir], c, v, b, p),
+          dir, c, v, b, p, qv[2], ""], out)
+  ),
+  out
+)$
+triadSurfKernels() := triadSurfKernelsOf(false)$
+triadBoundarySurfKernels() := triadSurfKernelsOf(true)$
+
+/* Volume kernels of the p = 1 hybrids from the nodal triad generators:
+   canonical phase-space Hamiltonian streaming (2x1v included), and the
+   magnetic force for the dense velocity and phase-space Hamiltonians (the
+   sparse ones are the modal kernels of vlasovVolKernels()). */
+triadNodalVlasovVolKernels() := block([out, ps, b, c, v, p, rep, Bdir, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for ps in vlasovPhaseSpaces(["tensor", "ser"], [1, 1], [1, 1], true, false) do (
+    [b, c, v, p] : ps,
+    out : endcons(["hamil_phase_vol", vlasovKernelName("vlasov_hamil_phase_vol", "", c, v, b, p), 0, c, v, b, p, false, "phase"], out)
+  ),
+  for ps in vlasovPhaseSpaces(["tensor", "ser"], [1, 1], [1, 1], false, false) do (
+    [b, c, v, p] : ps,
+    for rep in ["vel_dense", "phase"] do
+      for Bdir in vlasovBdirs(v) do
+        out : endcons(["B_vol", vlasovKernelName(sconcat("vlasov_B", clab[Bdir], "_hamil_", rep, "_vol"), "", c, v, b, p),
+          Bdir, c, v, b, p, false, rep], out)
+  ),
+  out
+)$
+
+/* Triad kernels of the p = 1 hybrids with nodal Poisson-tensor storage: the
+   volume kernel and the configuration- and velocity-direction alpha producers
+   (lo and ho_) of each Hamiltonian representation; in 1V the sparse velocity
+   Hamiltonian is the dense one (the kernel tables alias it). */
+triadNodalKernels() := block([out, ps, b, c, v, p, rep, qv, dir, clab, vlab],
+  out : [],
+  clab : ["x", "y", "z"],
+  vlab : ["vx", "vy", "vz"],
+  for ps in vlasovPhaseSpaces(["tensor", "ser"], [1, 1], [1, 1], false, false) do (
+    [b, c, v, p] : ps,
+    for rep in ["vel_sparse", "vel_dense", "phase"] do
+      if not(rep = "vel_sparse" and v = 1) then (
+        out : endcons(["nodal_vol", vlasovKernelName(sconcat("vlasov_triad_nodal_", rep, "_vol"), "", c, v, b, p), 0, c, v, b, p, false, rep], out),
+        for qv in vlasovQuadVariants(b, p) do (
+          for dir : 1 thru c do
+            out : endcons(["nodal_conf", vlasovKernelName(sconcat("triad_nodal_hamil_", rep, "_", qv[1], "alpha_quad_"), clab[dir], c, v, b, p),
+              dir, c, v, b, p, qv[2], rep], out),
+          for dir : 1 thru v do
+            out : endcons(["nodal_vel", vlasovKernelName(sconcat("triad_nodal_hamil_", rep, "_", qv[1], "alpha_quad_"), vlab[dir], c, v, b, p),
+              dir, c, v, b, p, qv[2], rep], out)
+        )
+      )
+  ),
+  out
+)$

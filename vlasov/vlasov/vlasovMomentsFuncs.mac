@@ -526,77 +526,44 @@ calcM0ReduceVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, upper, rep) := blo
   printf(fh, "} ~%")
 )$  
 
-calcMoments(fh, funcNm, cdim, vdim, basisFun, polyOrder, calcHamilPhase) := block([rep, hyb],
+/* Generate the moment kernel mom (M0, M2ij, M3ijk, M1i, M2, M3i, five_moments,
+   int_five_moments, M0_upper, M0_lower) of the Hamiltonian representation hamil_rep
+   (vel_dense, vel_sparse, phase; ignored by M0, M2ij, M3ijk, M0_upper/lower). The
+   kernels that exist are listed in vlasov-moments-kernel-lists.mac; the caller writes
+   the file's include. */
+calcMomentKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, mom, hamil_rep) := block([rep, hyb],
   /* Serendipity -> C^0 linear map (constant Jacobian); tensor -> C^1 cubic
      map (quadratic Jacobian) at EVERY p, including the p=1 hybrid. */
   rep : vlasovVelMapRep(basisFun),
   /* The tensor p=1 hybrid factors the M1i and five-moment velocity integrals by direction
      (calcMomHybFactored). */
   hyb : is(basisFun = "tensor" and polyOrder = 1),
-  printf(fh, "#include <gkyl_mom_vlasov_kernels.h> ~%"),  
-  calcM0(fh, funcNm, cdim, vdim, basisFun, polyOrder), 
-  /* New energy flux kernels which are formally H*dH/dv are very dense, 
-     so not generating them for right now. JJ 07/26/25. */
-  /* calcM3i(fh, funcNm, cdim, vdim, basisFun, polyOrder, true), 
-  calcM3i(fh, funcNm, cdim, vdim, basisFun, polyOrder, false),  */
-  calcM2ij(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep),
-  calcM3ijk(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep),
-  /* Velocity-space Hamiltonian moments. M1i = < (1/J_v,i) dH/dv_i Jf >: the
-     dH/dv_i derivative picks up 1/J_v,i -- the velocity-map Jacobian in the
-     DIRECTION OF THE DERIVATIVE only; the total map Jacobian stays on Jf. */
-  if hyb then calcMomHybFactored(fh, funcNm, cdim, vdim, "vel_dense", "M1i")
-  else calcM1iVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_dense", rep),
-  calcM2(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_dense"),
-  /* The hamil_vel M3i energy flux is only in the Serendipity kernel tables. */
-  if (basisFun = "ser") then calcM3i(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_dense", rep),
-  if hyb then (
-    calcMomHybFactored(fh, funcNm, cdim, vdim, "vel_dense", "five_moments"),
-    calcMomHybFactored(fh, funcNm, cdim, vdim, "vel_dense", "int_five_moments")
-  ) else (
-    calcFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_dense", rep),
-    calcIntFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_dense", rep)
-  ),
-  /* Sparse (separable) velocity-space Hamiltonian moments. In 1V sparse and
-     dense are identical: only generate for vdim > 1 and let the kernel tables
-     alias the 1V sparse entries to dense. */
-  if (vdim > 1) then (
-    if hyb then calcMomHybFactored(fh, funcNm, cdim, vdim, "vel_sparse", "M1i")
-    else calcM1iVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_sparse", rep),
-    calcM2(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_sparse"),
-    if (basisFun = "ser") then calcM3i(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_sparse", rep),
-    if hyb then (
-      calcMomHybFactored(fh, funcNm, cdim, vdim, "vel_sparse", "five_moments"),
-      calcMomHybFactored(fh, funcNm, cdim, vdim, "vel_sparse", "int_five_moments")
-    ) else (
-      calcFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_sparse", rep),
-      calcIntFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "vel_sparse", rep)
-    )
-  ), 
-  /* Partial (threshold) M0 moments: 1V only for now, but defined for every
-     basis/rep (the velocity map is folded into all bases uniformly). */
-  if (vdim = 1) then (
-    calcM0ReduceVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, true, rep),
-    calcM0ReduceVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, false, rep) 
-  ),
-  /* Phase-space Hamiltonian moments (canonical-PB/Triads): the Vmap variants
-     carry the same per-direction derivative factors as the vel-Hamiltonian
-     flavors -- M1i's dH/dv_i picks up 1/J_v,i (the Jacobian in the derivative's
-     direction, NOT the total Jacobian, which stays on Jf). Identity map =>
-     runtime factors of 1.0. M2 = <H Jf> has no derivative, so no factor. */
-  /* Phase moments exist for Serendipity and the tensor p=1 hybrid (no phase
-     rep for tensor p>1). */
-  if (calcHamilPhase) then (
-    if hyb then calcMomHybFactored(fh, funcNm, cdim, vdim, "phase", "M1i")
-    else calcM1iVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "phase", rep),
-    calcM2(fh, funcNm, cdim, vdim, basisFun, polyOrder, "phase"),
-    if hyb then (
-      calcMomHybFactored(fh, funcNm, cdim, vdim, "phase", "five_moments"),
-      calcMomHybFactored(fh, funcNm, cdim, vdim, "phase", "int_five_moments")
-    ) else (
-      calcFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "phase", rep),
-      calcIntFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, "phase", rep)
-    )
+  /* Hamiltonian moments. M1i = < (1/J_v,i) dH/dv_i Jf >: the dH/dv_i derivative picks up
+     1/J_v,i -- the velocity-map Jacobian in the DIRECTION OF THE DERIVATIVE only; the total
+     map Jacobian stays on Jf. The phase-space Hamiltonian (canonical-PB/triads) variants
+     carry the same per-direction factors (identity map => runtime factors of 1.0). M2 =
+     <H Jf> has no derivative, so no factor. */
+  if (mom = "M0") then calcM0(fh, funcNm, cdim, vdim, basisFun, polyOrder)
+  elseif (mom = "M2ij") then calcM2ij(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep)
+  elseif (mom = "M3ijk") then calcM3ijk(fh, funcNm, cdim, vdim, basisFun, polyOrder, rep)
+  elseif (mom = "M1i") then (
+    if hyb then calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, "M1i")
+    else calcM1iVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep)
   )
+  elseif (mom = "M2") then calcM2(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep)
+  elseif (mom = "M3i") then calcM3i(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep)
+  elseif (mom = "five_moments") then (
+    if hyb then calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, "five_moments")
+    else calcFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep)
+  )
+  elseif (mom = "int_five_moments") then (
+    if hyb then calcMomHybFactored(fh, funcNm, cdim, vdim, hamil_rep, "int_five_moments")
+    else calcIntFiveMomentsVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep)
+  )
+  /* Partial (threshold) M0 moments: the velocity map is folded into all bases uniformly. */
+  elseif (mom = "M0_upper") then calcM0ReduceVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, true, rep)
+  elseif (mom = "M0_lower") then calcM0ReduceVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, false, rep)
+  else error("calcMomentKernel: unknown moment ", mom)
 )$
 /* Moments of the tensor p=1 hybrid basis with the velocity integrals factored by direction:
    mom = "M1i", "five_moments" or "int_five_moments" of calcM1iVmap, calcFiveMomentsVmap and

@@ -6,56 +6,17 @@
   The functions called in this file are in fluid-canonical-alpha-surf.mac.
 */
 load("vlasov/canonical_pb/fluid-canonical-alpha-surf.mac")$
+load("vlasov/canonical_pb/canonical-pb-kernel-lists.mac")$
 ratprint: false;
 
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 2$
-minCdim_Ser : 2$
-maxCdim_Ser : 2$
-
-/* Tensor product basis. */
-minPolyOrder_Tensor : 1$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 2$
-maxCdim_Tensor : 0$
-
-/* ...... END OF USER INPUTS........ */
-
-/* To generate other bases, just add corresponding column to arrays below. */
-bName        : ["ser","tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-
-clabels : ["x","y","z"]$
-
-/* Generate kernels of selected types. */
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-    for polyOrder : minPolyOrder[bInd] thru maxPolyOrder[bInd] do (
-      /* Surface alpha in direction dir in configuration space.*/
-      for dir : 1 thru c do (
-        fname : sconcat("~/max-out/canonical_pb_alpha_surf",clabels[dir],"_", c, "x_", bName[bInd], "_p", polyOrder, ".c"),
-        disp(printf(false,"Creating alpha surf~a file: ~a",clabels[dir],fname)),
-  
-        fh : openw(fname),
-        printf(fh, "#include <gkyl_canonical_fluid_kernels.h> ~%"),
-        funcName : sconcat("canonical_pb_alpha_surf",clabels[dir],"_", c, "x_", bName[bInd], "_p", polyOrder),
-        buildCanonicalPBFluidAlphaKernel(dir, fh, funcName, c, bName[bInd], polyOrder, false), /* Not an edge */
-        close(fh),
-
-        fname : sconcat("~/max-out/canonical_pb_alpha_edge_surf",clabels[dir],"_", c, "x_", bName[bInd], "_p", polyOrder, ".c"),
-        disp(printf(false,"Creating alpha edge surf~a file: ~a",clabels[dir],fname)),
-  
-        fh : openw(fname),
-        printf(fh, "#include <gkyl_canonical_fluid_kernels.h> ~%"),
-
-        funcName : sconcat("canonical_pb_alpha_edge_surf",clabels[dir],"_", c, "x_", bName[bInd], "_p", polyOrder),
-        buildCanonicalPBFluidAlphaKernel(dir, fh, funcName, c, bName[bInd], polyOrder, true), /* An edge */
-        close(fh)
-      )
-    )
+for k in fluidAlphaSurfKernels() do block([fam, name, dir, cdim, basisFun, polyOrder, fh],
+  [fam, name, dir, cdim, basisFun, polyOrder] : k,
+  disp(name),
+  fh : openw(sconcat("~/max-out/", name, ".c")),
+  if (fam = "alpha_surf" or fam = "alpha_edge_surf") then (
+    printf(fh, "#include <gkyl_canonical_fluid_kernels.h> ~%"),
+    buildCanonicalPBFluidAlphaKernel(dir, fh, name, cdim, basisFun, polyOrder, is(fam = "alpha_edge_surf"))
   )
+  else error("ms-fluid-canonical-pb-alpha-surf: unknown kernel family ", fam),
+  close(fh)
 )$

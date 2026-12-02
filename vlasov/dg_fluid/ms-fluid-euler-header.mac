@@ -1,63 +1,44 @@
-/* Generate the header file for euler equation kernels. */
+/* Generate the header files of the DG Euler and isothermal Euler kernels,
+   gkyl_euler_kernels.h and gkyl_iso_euler_kernels.h. They declare exactly the
+   kernels listed in dg-fluid-kernel-lists.mac, the lists the generating drivers
+   use. */
 
-/* ...... USER INPUTS........ */
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
+load("util_maxima/kernel-declarations.mac")$
 
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 3$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
+/* Return type and arguments of each kernel family; the volume term reads the
+   adiabatic index (Euler) or the thermal speed (isothermal Euler). */
+fluidSignatures(iso) := [
+  ["vol", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    if iso then "double vt" else "double gas_gamma", "const double *u", "const double *p", "const double *fluid",
+    "double* GKYL_RESTRICT out"]]],
+  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos", "const struct gkyl_wv_eqn *wv_eqn",
+    "const struct gkyl_wave_cell_geom *geom_l", "const struct gkyl_wave_cell_geom *geom_r",
+    "const double *fluid_l", "const double *fluid_c", "const double *fluid_r", "double* GKYL_RESTRICT out"]]],
+  ["wall_flux", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
+    "const int edge", "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
+  ["boundary_surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom_l",
+    "const struct gkyl_wave_cell_geom *geom_r", "const int edge", "const double *flux_wall",
+    "const double *fluid_edge", "const double *fluid_skin", "double* GKYL_RESTRICT out"]]],
+  ["pressure", ["void", ["double param", "const double *fluid", "const double *u", "double* GKYL_RESTRICT p",
+    "double* GKYL_RESTRICT p_surf"]]],
+  ["u_set", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *fluid"]]],
+  ["u_copy", ["void", ["int count", "struct gkyl_nmat *x", "double* GKYL_RESTRICT u", "double* GKYL_RESTRICT u_surf"]]],
+  ["ke", ["void", ["const double *fluid", "const double *u", "double* GKYL_RESTRICT ke"]]],
+  ["integrated", ["void", ["const double *fluid", "const double* u_i", "const double* p_ij",
+    "double* GKYL_RESTRICT int_fluid_vars"]]],
+  ["source", ["void", ["const double* app_accel", "const double* fluid", "double* GKYL_RESTRICT out"]]],
+  ["em_source", ["double", ["const double* qmem", "const double* omega_p_sq", "const double* fluid",
+    "double* GKYL_RESTRICT out"]]],
+  ["limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
+    "double *fluid_l", "double *fluid_c", "double *fluid_r"]]],
+  ["positivity", ["int", ["double eps", "double* GKYL_RESTRICT fluid"]]]
+]$
 
-/* Tensor product basis. */
-/* Note that Serendipity, p = 1, is equivalent to Tensor */
-/* Thus no need to calculate p = 1 Tensor basis */
-minPolyOrder_Tensor : 2$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 2$
-maxCdim_Tensor : 2$
+decorator : "GKYL_CU_DH "$
 
-/* ...... END OF USER INPUTS........ */
-
-cvars : [x, y, z]$
-
-bName        : ["ser", "tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-
-printPrototype(deco, ci, bStr, pi) := block([si],
-
-  printf(fh, "~avoid fluid_vars_pressure_~ax_~a_p~a(double param, const double *fluid, const double *u, double* GKYL_RESTRICT p, double* GKYL_RESTRICT p_surf); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid fluid_vars_ke_~ax_~a_p~a(const double *fluid, const double *u, double* GKYL_RESTRICT ke); ~%", deco, ci, bStr, pi),
-
-  printf(fh, "~aint fluid_vars_u_set_~ax_~a_p~a(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *fluid); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid fluid_vars_u_copy_~ax_~a_p~a(int count, struct gkyl_nmat *x, double* GKYL_RESTRICT u, double* GKYL_RESTRICT u_surf); ~%", deco, ci, bStr, pi),
-
-  printf(fh, "~adouble euler_vol_~ax_~a_p~a(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *u, const double *p, const double *fluid, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  for si : 1 thru ci do (
-    printf(fh, "~avoid fluid_vars_limiter~a_~ax_~a_p~a(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *fluid_l, double *fluid_c, double *fluid_r); ~%", deco, cvars[si], ci, bStr, pi),
-
-    printf(fh, "~adouble euler_surf~a_~ax_~a_p~a(const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_wv_eqn *wv_eqn, 
-    const struct gkyl_wave_cell_geom *geom_l, const struct gkyl_wave_cell_geom *geom_r, 
-    const double *fluid_l, const double *fluid_c, const double *fluid_r, double* GKYL_RESTRICT out); ~%", deco, cvars[si], ci, bStr, pi),
-    /* Absorbing wall (ms-fluid-euler-boundary-surf.mac). */
-    printf(fh, "~avoid euler_wall_flux~a_~ax_~a_p~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, 
-    const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall); ~%", deco, cvars[si], ci, bStr, pi),
-    printf(fh, "~adouble euler_boundary_surf~a_~ax_~a_p~a(const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_wv_eqn *wv_eqn, 
-    const struct gkyl_wave_cell_geom *geom_l, const struct gkyl_wave_cell_geom *geom_r, const int edge, 
-    const double *flux_wall, const double *fluid_edge, const double *fluid_skin, double* GKYL_RESTRICT out); ~%", deco, cvars[si], ci, bStr, pi)
-  ),
-  printf(fh, "~avoid fluid_vars_integrated_~ax_~a_p~a(const double *fluid, const double* u_i, const double* p_ij, double* GKYL_RESTRICT int_fluid_vars); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid fluid_vars_source_~ax_~a_p~a(const double* app_accel, const double* fluid, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  printf(fh, "~adouble fluid_vars_em_source_~ax_~a_p~a(const double* qmem, const double* omega_p_sq, const double* fluid, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  /* Vertex positivity limiter: p = 1 only. */
-  if (pi = 1 and bStr = "ser") then
-    printf(fh, "~aint fluid_vars_positivity_~ax_~a_p~a(double eps, double* GKYL_RESTRICT fluid); ~%", deco, ci, bStr, pi),
-  printf(fh, "~%")
-)$
-
-/* ............ Write out the C header file ............ */
+/* ............ Write out the Euler header file ............ */
 fh : openw("~/max-out/gkyl_euler_kernels.h")$
 
 printf(fh, "#pragma once ~%")$
@@ -101,18 +82,98 @@ printf(fh, "  flux[4] = sgn*0.5*rho*m3 + flux[0]*(0.5*(ut1*ut1 + ut2*ut2) + vtsq
 printf(fh, "} ~%")$
 printf(fh, "~%")$
 
-decorator : "GKYL_CU_DH "$
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-
-    minPolyOrderB : minPolyOrder[bInd],
-    maxPolyOrderB : maxPolyOrder[bInd],
-    if (c>1 and bName[bInd] = "ser") then maxPolyOrderB : 1,
-    for polyOrder : minPolyOrderB thru maxPolyOrderB do (
-      printPrototype(decorator, c, bName[bInd], polyOrder)
-    )
-  )
-);
+for kl in [["Volume terms (dg_fluid/ms-fluid-euler-vol.mac).", eulerVolKernels(false)],
+           ["Surface terms (dg_fluid/ms-fluid-euler-surf.mac).", eulerSurfKernels(false)],
+           ["Absorbing wall: wall flux and boundary-surface terms (dg_fluid/ms-fluid-euler-boundary-surf.mac).",
+            eulerBoundarySurfKernels(false)],
+           ["Pressure (dg_fluid/ms-fluid-vars-pressure.mac).", fluidPressureKernels(false)],
+           ["Flow velocity, also of isothermal Euler (dg_fluid/ms-fluid-vars-u.mac).", fluidUKernels()],
+           ["Kinetic energy, also of isothermal Euler (dg_fluid/ms-fluid-vars-ke.mac).", fluidKEKernels()],
+           ["Integrated variables, also of isothermal Euler (dg_fluid/ms-fluid-vars-int.mac).", fluidIntegratedKernels()],
+           ["Explicit sources (dg_fluid/ms-fluid-vars-source.mac).", fluidSourceKernels(false)],
+           ["Slope limiter (dg_fluid/ms-fluid-vars-limiter.mac).", fluidLimiterKernels(false)],
+           ["Vertex positivity limiter (dg_fluid/ms-fluid-vars-positivity.mac).", fluidPositivityKernels(false)]] do
+  printKernelDeclarations(fh, decorator, kl[1], kl[2], fluidSignatures(false), fluidKernelGroup)$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
-/* ............ Finished writing out the C header file ............ */
+
+/* ............ Write out the isothermal Euler header file ............ */
+fh : openw("~/max-out/gkyl_iso_euler_kernels.h")$
+printf(fh, "#pragma once ~%")$
+printf(fh, "#include <math.h> ~%")$
+printf(fh, "#include <gkyl_wave_geom.h> ~%")$
+printf(fh, "#include <gkyl_wv_eqn.h> ~%")$
+printf(fh, "#include <gkyl_util.h> ~%")$
+printf(fh, "EXTERN_C_BEG ~%")$
+printf(fh, "~%")$
+/* Rotations and flux of the isothermal Euler equations for the kernels (the ones of the wave
+   equation object, moments/zero/wv_iso_euler.c, are not inlined). */
+printf(fh, "// Rotate the state [rho, rho ux, rho uy, rho uz] to the frame of an interface (normal, tangents). ~%")$
+printf(fh, "GKYL_CU_DH static inline void ~%")$
+printf(fh, "iso_euler_rot_to_local(const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, ~%")$
+printf(fh, "  const double *norm, const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal) ~%")$
+printf(fh, "{ ~%")$
+printf(fh, "  qlocal[0] = qglobal[0]; ~%")$
+printf(fh, "  qlocal[1] = qglobal[1]*norm[0] + qglobal[2]*norm[1] + qglobal[3]*norm[2]; ~%")$
+printf(fh, "  qlocal[2] = qglobal[1]*tau1[0] + qglobal[2]*tau1[1] + qglobal[3]*tau1[2]; ~%")$
+printf(fh, "  qlocal[3] = qglobal[1]*tau2[0] + qglobal[2]*tau2[1] + qglobal[3]*tau2[2]; ~%")$
+printf(fh, "} ~%")$
+printf(fh, "~%")$
+printf(fh, "// Rotate the state back to the global frame. ~%")$
+printf(fh, "GKYL_CU_DH static inline void ~%")$
+printf(fh, "iso_euler_rot_to_global(const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, ~%")$
+printf(fh, "  const double *norm, const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal) ~%")$
+printf(fh, "{ ~%")$
+printf(fh, "  qglobal[0] = qlocal[0]; ~%")$
+printf(fh, "  qglobal[1] = qlocal[1]*norm[0] + qlocal[2]*tau1[0] + qlocal[3]*tau2[0]; ~%")$
+printf(fh, "  qglobal[2] = qlocal[1]*norm[1] + qlocal[2]*tau1[1] + qlocal[3]*tau2[1]; ~%")$
+printf(fh, "  qglobal[3] = qlocal[1]*norm[2] + qlocal[2]*tau1[2] + qlocal[3]*tau2[2]; ~%")$
+printf(fh, "} ~%")$
+printf(fh, "~%")$
+printf(fh, "// Flux along the normal of the state in the frame of the interface. ~%")$
+printf(fh, "GKYL_CU_DH static inline void ~%")$
+printf(fh, "iso_euler_flux(double vt, const double *q, double *flux) ~%")$
+printf(fh, "{ ~%")$
+printf(fh, "  const double u = q[1]/q[0]; ~%")$
+printf(fh, "  flux[0] = q[1]; ~%")$
+printf(fh, "  flux[1] = q[1]*u + q[0]*vt*vt; ~%")$
+printf(fh, "  flux[2] = q[2]*u; ~%")$
+printf(fh, "  flux[3] = q[3]*u; ~%")$
+printf(fh, "} ~%")$
+printf(fh, "~%")$
+/* Flux of an absorbing wall: the half-range moments of the local Maxwellian at the thermal
+   speed vt (see euler_wall_flux in gkyl_euler_kernels.h). */
+printf(fh, "// Flux through an absorbing wall of the state q = [rho, rho un, rho ut1, rho ut2] in the frame of ~%")$
+printf(fh, "// the face: that of the particles of the Maxwellian with the density and flow of q and the ~%")$
+printf(fh, "// thermal speed vt that move toward the wall (none come back). sgn = +1 if the wall is on the ~%")$
+printf(fh, "// side the normal points to, -1 if on the other side; the flux is along the normal. ~%")$
+printf(fh, "GKYL_CU_DH static inline void ~%")$
+printf(fh, "iso_euler_wall_flux(double vt, double sgn, const double *q, double *flux) ~%")$
+printf(fh, "{ ~%")$
+printf(fh, "  const double rho = q[0]; ~%")$
+printf(fh, "  const double un = sgn*q[1]/rho; // toward the wall ~%")$
+printf(fh, "  const double s = 0.7071067811865476*un/vt; ~%")$
+printf(fh, "  const double hf = 0.5*erfc(-s); // fraction of the particles moving toward the wall ~%")$
+printf(fh, "  const double ex = 0.3989422804014327*vt*exp(-s*s); ~%")$
+printf(fh, "  // half-range moments of the normal velocity per unit mass density ~%")$
+printf(fh, "  const double m1 = un*hf + ex; ~%")$
+printf(fh, "  const double m2 = (un*un + vt*vt)*hf + un*ex; ~%")$
+printf(fh, "  flux[0] = sgn*rho*m1; ~%")$
+printf(fh, "  flux[1] = rho*m2; ~%")$
+printf(fh, "  flux[2] = q[2]/rho*flux[0]; ~%")$
+printf(fh, "  flux[3] = q[3]/rho*flux[0]; ~%")$
+printf(fh, "} ~%")$
+printf(fh, "~%")$
+
+for kl in [["Volume terms (dg_fluid/ms-fluid-iso-euler.mac).", eulerVolKernels(true)],
+           ["Surface terms (dg_fluid/ms-fluid-iso-euler.mac).", eulerSurfKernels(true)],
+           ["Absorbing wall: wall flux and boundary-surface terms (dg_fluid/ms-fluid-euler-boundary-surf.mac).",
+            eulerBoundarySurfKernels(true)],
+           ["Pressure (dg_fluid/ms-fluid-iso-euler.mac).", fluidPressureKernels(true)],
+           ["Explicit sources (dg_fluid/ms-fluid-iso-euler.mac).", fluidSourceKernels(true)],
+           ["Slope limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidLimiterKernels(true)],
+           ["Vertex positivity limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidPositivityKernels(true)]] do
+  printKernelDeclarations(fh, decorator, kl[1], kl[2], fluidSignatures(true), fluidKernelGroup)$
+printf(fh, "EXTERN_C_END ~%")$
+close(fh)$
+/* ............ Finished writing out the C header files ............ */

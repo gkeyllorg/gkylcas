@@ -1,0 +1,49 @@
+/* The Vlasov LBO kernels that exist: one list per generating driver.
+     lboVlasovKernels(op, term)  -> ms-vmLBO-<op>-<term>.mac, with op "drag" or
+                                    "diff" and term "vol", "surf" or
+                                    "boundary_surf" (file name: boundary-surf)
+     momBcorrLBOVlasovKernels()  -> ms-vmBoundaryCorr.mac
+   Each driver generates exactly its list, and the header generators declare
+   exactly these lists (ms-vmLBO-header.mac the first in
+   gkyl_lbo_vlasov_kernels.h, ms-vmBoundaryCorr-header.mac the second in
+   gkyl_mom_bcorr_lbo_vlasov_kernels.h), so headers and kernels cannot drift
+   apart.
+
+   A kernel is a record laid out as in vlasov/vlasov/vlasov-kernel-lists.mac,
+   [family, name, dir, c, v, basis, polyOrder]: family selects the generating
+   function and the declaration, dir the velocity direction of a surface kernel
+   (0 for none). Serendipity p = 1 is the Serendipity hybrid and tensor p = 1
+   the tensor hybrid (p = 2 velocity basis in both). */
+
+load("vlasov/vlasov/vlasov-kernel-lists.mac")$
+
+/* Every LBO kernel exists on the phase spaces of the Vlasov volume kernels. */
+lboVlasovPhaseSpaces() := vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true)$
+
+/* Drag or diffusion (op) kernels of the volume, surface or boundary-surface
+   term (term), named lbo_vlasov_<op>_<term><vx|vy|vz>_<c>x<v>v_<basis>_p<p>;
+   family <op>_<term>. */
+lboVlasovKernels(op, term) := block([out, ps, b, c, v, p, dir, fam, vlab],
+  out : [],
+  vlab : ["vx", "vy", "vz"],
+  fam : sconcat(op, "_", term),
+  for ps in lboVlasovPhaseSpaces() do (
+    [b, c, v, p] : ps,
+    if (term = "vol") then
+      out : endcons([fam, vlasovKernelName(sconcat("lbo_vlasov_", fam), "", c, v, b, p), 0, c, v, b, p], out)
+    else
+      for dir : 1 thru v do
+        out : endcons([fam, vlasovKernelName(sconcat("lbo_vlasov_", fam), vlab[dir], c, v, b, p), dir, c, v, b, p], out)
+  ),
+  out
+)$
+
+/* Boundary corrections of the moments of the LBO. */
+momBcorrLBOVlasovKernels() := block([out, ps, b, c, v, p],
+  out : [],
+  for ps in lboVlasovPhaseSpaces() do (
+    [b, c, v, p] : ps,
+    out : endcons(["mom_bcorr", vlasovKernelName("mom_bcorr_lbo_vlasov", "", c, v, b, p), 0, c, v, b, p], out)
+  ),
+  out
+)$

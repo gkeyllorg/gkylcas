@@ -1,0 +1,23 @@
+/* The kernels of the cross primitive moments of the Vlasov BGK operator that
+   exist:
+     vlasovCrossPrimMomsBGKKernels()  -> ms-vmCrossPrimMomsBGK.mac
+   The driver generates exactly this list, and ms-vmCrossPrimMomsBGK-header.mac
+   declares exactly it in gkyl_vlasov_cross_prim_moms_bgk_kernels.h, so the
+   header and the kernels cannot drift apart.
+
+   A kernel is a record laid out as in vlasov/vlasov/vlasov-kernel-lists.mac,
+   [family, name, dir, c, v, basis, polyOrder], with family "cross" and dir = 0.
+   The kernels act on configuration-space moments only, so the tensor hybrid
+   (tensor p = 1) uses the Serendipity p = 1 kernels (the same p = 1
+   configuration basis; see gkyl_vlasov_cross_prim_moms_bgk_priv.h). */
+
+load("vlasov/vlasov/vlasov-kernel-lists.mac")$
+
+vlasovCrossPrimMomsBGKKernels() := block([out, ps, b, c, v, p],
+  out : [],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 2], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    out : endcons(["cross", vlasovKernelName("vlasov_cross_prim_moms_bgk", "", c, v, b, p), 0, c, v, b, p], out)
+  ),
+  out
+)$

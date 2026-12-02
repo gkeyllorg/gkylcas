@@ -1,57 +1,15 @@
 load("vlasov/dg_fluid/fluid-vars-source.mac")$
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load(stringproc)$
-/* This script calls the functions which generate the kernels for the explicit source terms in
-   the fluid equations (Euler/5 moment):
-   fluid_vars_source:    applied acceleration a, momentum source rho a, energy source rho u . a;
-   fluid_vars_em_source: the same with the Lorentz force of an explicitly coupled charged fluid,
-                         momentum source rho a + rho u x (q/m B) with a including q/m E; returns the
-                         rate of the source for the time-step. */
+/* This script generates the explicit source kernels of the Euler equations,
+   fluidSourceKernels(false) (dg-fluid-kernel-lists.mac). */
 
-
-/* ...... USER INPUTS........ */
-
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 3$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
-
-/* Tensor product basis. */
-/* Note that Serendipity, p = 1, is equivalent to Tensor */
-/* Thus no need to calculate p = 1 Tensor basis */
-minPolyOrder_Tensor : 2$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 2$
-maxCdim_Tensor : 2$
-
-/* ...... END OF USER INPUTS........ */
-
-bName        : ["ser", "tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-
-for bInd : 1 thru length(bName) do (
-  for d : minCdim[bInd] thru maxCdim[bInd] do (
-    minPolyOrderB : minPolyOrder[bInd],
-    maxPolyOrderB : maxPolyOrder[bInd],
-    if (d>1 and bName[bInd] = "ser") then maxPolyOrderB : 1,
-
-    for polyOrder : minPolyOrderB thru maxPolyOrderB do (
-      disp(printf(false,sconcat("Creating fluid vars source funcs ",bName[bInd]," ~axp~a"),d,polyOrder)),
-      fname : sconcat("~/max-out/fluid_vars_source_", d, "x_", bName[bInd], "_p", polyOrder, ".c"),
-      fh : openw(fname),
-      funcName : sconcat("fluid_vars_source_",  d, "x_", bName[bInd], "_p", polyOrder),
-      calcEulerSource(fh, funcName, d, bName[bInd], polyOrder, false),
-      close(fh),
-
-      disp(printf(false,sconcat("Creating fluid vars EM source funcs ",bName[bInd]," ~axp~a"),d,polyOrder)),
-      fname : sconcat("~/max-out/fluid_vars_em_source_", d, "x_", bName[bInd], "_p", polyOrder, ".c"),
-      fh : openw(fname),
-      funcName : sconcat("fluid_vars_em_source_",  d, "x_", bName[bInd], "_p", polyOrder),
-      calcEulerEMSource(fh, funcName, d, bName[bInd], polyOrder, false),
-      close(fh)
-    )
-  )
-);
+for k in fluidSourceKernels(false) do block([fam, name, dir, cdim, basisFun, polyOrder, isIso, fh],
+  [fam, name, dir, cdim, basisFun, polyOrder, isIso] : k,
+  disp(name),
+  fh : openw(sconcat("~/max-out/", name, ".c")),
+  if (fam = "source") then calcEulerSource(fh, name, cdim, basisFun, polyOrder, isIso)
+  elseif (fam = "em_source") then calcEulerEMSource(fh, name, cdim, basisFun, polyOrder, isIso)
+  else error("ms-fluid-vars-source: unknown kernel family ", fam),
+  close(fh)
+)$

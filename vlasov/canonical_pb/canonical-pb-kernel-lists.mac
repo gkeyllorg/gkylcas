@@ -1,0 +1,116 @@
+/* The canonical Poisson-bracket kernels that exist: one list per generating
+   driver.
+
+   Each driver generates exactly its list, and ms-canonical-pb-header.mac
+   declares exactly these lists (the fluid kernels in
+   gkyl_canonical_fluid_kernels.h, the vars kernels in
+   gkyl_canonical_pb_vars_kernels.h), so the headers and the kernels cannot
+   drift apart:
+     fluidVolKernels()        -> ms-fluid-canonical-pb-vol.mac
+     fluidSourceKernels()     -> ms-fluid-canonical-pb-source.mac
+     fluidAlphaSurfKernels()  -> ms-fluid-canonical-pb-alpha-surf.mac
+     fluidSurfKernels()       -> ms-fluid-canonical-pb-surf.mac
+     varsUCovariantKernels()  -> ms-canonical-pb-u-covariant-vars.mac
+     varsPressureKernels()    -> ms-canonical-pb-pressure-vars.mac
+
+   A fluid kernel is the record [family, name, dir, c, basis, polyOrder], dir the
+   surface direction (x, y), 0 for kernels without one; a vars kernel is the
+   record [family, name, c, v, basis, polyOrder]. family selects the generating
+   function and the declaration. Each kernel is the only function of the file
+   <name>.c. */
+
+/* Configuration spaces [basis, c, p] of the fluid kernels: two dimensions only
+   (incompressible Euler, Hasegawa-Mima, Hasegawa-Wakatani), Serendipity p = 1, 2
+   (tensor p = 1 is Serendipity p = 1 for a configuration-space field; no tensor
+   p = 2 fluid kernels). */
+fluidConfSpaces() := block([out, p],
+  out : [],
+  for p : 1 thru 2 do out : endcons(["ser", 2, p], out),
+  out
+)$
+
+/* Phase spaces [basis, c, v, p] of the vars kernels: 1 <= c <= v <= 3,
+   Serendipity and tensor (p = 1: the hybrids), p = 1, 2, and only p = 1 above
+   four dimensions. */
+varsPhaseSpaces() := block([out, b, c, v, p],
+  out : [],
+  for b in ["ser", "tensor"] do
+    for c : 1 thru 3 do
+      for v : c thru 3 do
+        for p : 1 thru (if c+v >= 5 then 1 else 2) do out : endcons([b, c, v, p], out),
+  out
+)$
+
+/* Fluid kernel name: <head><direction>_<c>x_<basis>_p<p>. */
+fluidName(head, dirLabel, c, b, p) := sconcat(head, dirLabel, "_", c, "x_", b, "_p", p)$
+
+/* Volume terms of the one- and two-fluid systems. */
+fluidVolKernels() := block([out, cs, b, c, p, fam],
+  out : [],
+  for cs in fluidConfSpaces() do (
+    [b, c, p] : cs,
+    for fam in ["vol", "two_fluid_vol"] do
+      out : endcons([fam, fluidName(sconcat("canonical_pb_", fam), "", c, b, p), 0, c, b, p], out)
+  ),
+  out
+)$
+
+/* Hasegawa-Mima and Hasegawa-Wakatani sources and the zonal-component subtraction. */
+fluidSourceKernels() := block([out, cs, b, c, p, fam],
+  out : [],
+  for cs in fluidConfSpaces() do (
+    [b, c, p] : cs,
+    for fam in ["hasegawa_mima_source", "hasegawa_wakatani_source", "subtract_zonal"] do
+      out : endcons([fam, fluidName(sconcat("canonical_pb_fluid_", fam), "", c, b, p), 0, c, b, p], out)
+  ),
+  out
+)$
+
+/* Surface expansions of the characteristics, interior and domain-edge faces. */
+fluidAlphaSurfKernels() := block([out, cs, b, c, p, dir, fam, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for cs in fluidConfSpaces() do (
+    [b, c, p] : cs,
+    for dir : 1 thru c do
+      for fam in ["alpha_surf", "alpha_edge_surf"] do
+        out : endcons([fam, fluidName(sconcat("canonical_pb_", fam), clab[dir], c, b, p), dir, c, b, p], out)
+  ),
+  out
+)$
+
+/* Surface terms of the one- and two-fluid systems. */
+fluidSurfKernels() := block([out, cs, b, c, p, dir, fam, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for cs in fluidConfSpaces() do (
+    [b, c, p] : cs,
+    for dir : 1 thru c do
+      for fam in ["surf", "two_fluid_surf"] do
+        out : endcons([fam, fluidName(sconcat("canonical_pb_", fam), clab[dir], c, b, p), dir, c, b, p], out)
+  ),
+  out
+)$
+
+/* Vars kernel name: <head>_<c>x<v>v_<basis>_p<p>. */
+varsName(head, c, v, b, p) := sconcat(head, "_", c, "x", v, "v_", b, "_p", p)$
+
+/* Covariant velocity and momentum from the contravariant ones. */
+varsUCovariantKernels() := block([out, ps, b, c, v, p],
+  out : [],
+  for ps in varsPhaseSpaces() do (
+    [b, c, v, p] : ps,
+    out : endcons(["m1i_contra_to_cov", varsName("canonical_pb_vars_m1i_contra_to_cov", c, v, b, p), c, v, b, p], out)
+  ),
+  out
+)$
+
+/* Scalar pressure d*P*Jv = h^{ij}*M2_{ij} - n*h^{ij}*u_i*u_j. */
+varsPressureKernels() := block([out, ps, b, c, v, p],
+  out : [],
+  for ps in varsPhaseSpaces() do (
+    [b, c, v, p] : ps,
+    out : endcons(["pressure", varsName("canonical_pb_vars_pressure", c, v, b, p), c, v, b, p], out)
+  ),
+  out
+)$
