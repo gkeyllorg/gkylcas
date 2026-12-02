@@ -1,0 +1,25 @@
+/* The Vlasov LBO primitive-moment kernels that exist: one list per generating
+   driver.
+     vlasovPrimMomentsKernels("self")   -> ms-vmSelfPrimMomsLBO.mac
+     vlasovPrimMomentsKernels("cross")  -> ms-vmCrossPrimMomsLBO.mac
+   Each driver generates exactly its list, and ms-vlasovPrimMoments-header.mac
+   declares exactly these lists in gkyl_prim_lbo_vlasov_kernels.h, so the header
+   and the kernels cannot drift apart.
+
+   A kernel is a record laid out as in vlasov/vlasov/vlasov-kernel-lists.mac,
+   [family, name, dir, c, v, basis, polyOrder], with family "self" or "cross"
+   and dir = 0. Serendipity p = 1 is the Serendipity hybrid and tensor p = 1
+   the tensor hybrid (conf-space primitive moments at p = 1). */
+
+load("vlasov/vlasov/vlasov-kernel-lists.mac")$
+
+/* Self or cross (kind) primitive moments, vlasov_<kind>_prim_moments_<c>x<v>v_<basis>_p<p>,
+   on the phase spaces of the Vlasov volume kernels. */
+vlasovPrimMomentsKernels(kind) := block([out, ps, b, c, v, p],
+  out : [],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    out : endcons([kind, vlasovKernelName(sconcat("vlasov_", kind, "_prim_moments"), "", c, v, b, p), 0, c, v, b, p], out)
+  ),
+  out
+)$

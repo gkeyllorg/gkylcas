@@ -1,62 +1,33 @@
 kill(all)$
 load("vlasov/dg_diffusion_vlasov/diffFuncs-vlasov-vol.mac")$
+load("vlasov/dg_diffusion_vlasov/dg-diffusion-vlasov-kernel-lists.mac")$
 
 /* Generate kernels for a vlasov diffusion volume term. It only computes the CFL frequency.
    Supports diffusion types: d^(n/2)(D_i*d^(n/2)(f)/dx_i^(n/2))/dx_i^(n/2)
    (summation implied) for n=2,4,6. Until we do diffusion in v-space, the volume
-   term remains independent of vdim. */
+   term remains independent of vdim.
+   The kernels generated are those of dgDiffusionVlasovVolKernels()
+   (dg-diffusion-vlasov-kernel-lists.mac), which ms-dg_diffusion_vlasov-header.mac
+   declares. A file holds the kernels of one diffusion order and basis, for each
+   coefficient type the per-direction functions they call followed by the kernels. */
 
-/* ...... USER INPUTS........ */
-
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 2$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
-
-/* Tensor order basis. No need to generate p=1. */
-minPolyOrder_Tensor : 2$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 1$
-maxCdim_Tensor : 0$
-
-/* ...... END OF USER INPUTS........ */
-
-/* To generate other bases, just add corresponding column to arrays below. */
-bName        : ["ser", "tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-
-for bInd : 1 thru length(bName) do (
-  for d : minCdim[bInd] thru maxCdim[bInd] do (
-    minPolyOrderB : minPolyOrder[bInd],
-    maxPolyOrderB : maxPolyOrder[bInd],
-
-    for polyOrder : minPolyOrderB thru maxPolyOrderB do (
-      disp(printf(false,sconcat("Creating volume diffusion",bName[bInd]," ~axp~a"),d,polyOrder)),
-      fname : sconcat("~/max-out/dg_diffusion_vlasov_order2_vol_",  d, "x_", bName[bInd], "_p", polyOrder, ".c"),
-      fh : openw(fname),
-      funcName : sconcat("dg_diffusion_vlasov_order2_vol_", d, "x_", bName[bInd], "_p", polyOrder),
-      genDGdiffVlasovKernelVol(fh, funcName, d, bName[bInd], polyOrder, 2),
-      close(fh),
-
-      disp(printf(false,sconcat("Creating volume hyper 4th order diffusion",bName[bInd]," ~axp~a"),d,polyOrder)),
-      fname : sconcat("~/max-out/dg_diffusion_vlasov_order4_vol_",  d, "x_", bName[bInd], "_p", polyOrder, ".c"),
-      fh : openw(fname),
-      funcName : sconcat("dg_diffusion_vlasov_order4_vol_", d, "x_", bName[bInd], "_p", polyOrder),
-      genDGdiffVlasovKernelVol(fh, funcName, d, bName[bInd], polyOrder, 4),
-      close(fh),
-
-      if polyOrder > 1 then (
-        disp(printf(false,sconcat("Creating volume hyper 6th order diffusion",bName[bInd]," ~axp~a"),d,polyOrder)),
-        fname : sconcat("~/max-out/dg_diffusion_vlasov_order6_vol_",  d, "x_", bName[bInd], "_p", polyOrder, ".c"),
-        fh : openw(fname),
-        funcName : sconcat("dg_diffusion_vlasov_order6_vol_", d, "x_", bName[bInd], "_p", polyOrder),
-        genDGdiffVlasovKernelVol(fh, funcName, d, bName[bInd], polyOrder, 6),
-        close(fh)
-      )
-    )
-  )
-);
+block([fh, prevFile, prevCoeff, k, fam, name, file, cdim, basisType, polyOrder, diffOrder, constCoeff, dirs],
+  fh : false, prevFile : "", prevCoeff : [],
+  for k in dgDiffusionVlasovVolKernels() do (
+    [fam, name, file, cdim, basisType, polyOrder, diffOrder, constCoeff, dirs] : k,
+    if (fam # "vol") then error("ms-dg_diffusion_vlasov-vol: unknown kernel family ", fam),
+    if (file # prevFile) then (
+      if (fh # false) then close(fh),
+      disp(file),
+      fh : openw(sconcat("~/max-out/", file, ".c")),
+      printf(fh, "#include <gkyl_dg_diffusion_vlasov_kernels.h>~%~%"),
+      prevFile : file, prevCoeff : []
+    ),
+    if (prevCoeff # [constCoeff]) then (
+      genDGdiffVlasovKernelVolHelpers(fh, file, cdim, basisType, polyOrder, diffOrder, constCoeff),
+      prevCoeff : [constCoeff]
+    ),
+    genDGdiffVlasovKernelVolDirs(fh, file, cdim, basisType, polyOrder, constCoeff, dirs)
+  ),
+  if (fh # false) then close(fh)
+)$

@@ -54,17 +54,18 @@ vlasovBasisInfo(basisFun, polyOrder, useHigherOrder) := block(
   [btype, rep, pConf, pVel, nPtsConf, nPtsVel, pVel + 1]
 )$
 
-/* Per-direction stride (= node count) of the stored jacob_vel_surf blocks:
-   nodal values of the direction's 1D Jacobian at the ACTIVE variant's
-   velocity surface quadrature nodes. ser/tensor p>=2 keep the historical
-   p+2 (tensor is ho-only BY DESIGN -- p+2 points integrate the nonlinear
-   term exactly; ser kernels read only entry [0]). The hybrids have a genuine
-   lo/ho choice, so the storage follows it: 3 (lo) / 4 (ho); the C-side
-   velocity map writes the array to match the runtime choice. */
+/* Per-direction stride (= node count) of the stored jacob_vel_surf blocks, the
+   layout the C-side velocity map writes. The C^1 cubic map of the tensor bases
+   stores the direction's 1D Jacobian at the ACTIVE variant's velocity surface
+   quadrature nodes: 3 (lo) / 4 (ho) for the tensor hybrid, p+2 for tensor p>=2
+   (ho-only BY DESIGN -- p+2 points integrate the nonlinear term exactly). The
+   C^0 linear map of the Serendipity bases (the Serendipity hybrid included) has
+   a constant Jacobian in the cell and stores it at pVel+2 nodes for both
+   variants, so the Serendipity lo kernels read the same layout as the ho ones. */
 vlasovJacSurfStride(basisFun, polyOrder, useHigherOrder) :=
-  if vlasovIsHyb(polyOrder)
+  if vlasovIsHyb(polyOrder) and basisFun = "tensor"
     then (if useHigherOrder then 4 else 3)
-    else polyOrder + 2$
+    else vlasovPVel(basisFun, polyOrder) + 2$
 
 loadVlasovBasis(basisType, cdim, vdim, polyOrder) := block(
   [hyb, varsSubV, varsSubP],

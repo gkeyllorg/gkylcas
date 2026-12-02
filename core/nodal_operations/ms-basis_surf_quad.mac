@@ -19,11 +19,11 @@ maxPolyOrder_Tensor : 3$
 minCdim_Tensor : 1$
 maxCdim_Tensor : 3$
 
-/* Hybrid basis. */
-minCdim_hyb : 1$
-maxCdim_hyb : 3$
-vDims_hyb : [[1,2,3], [1,2,3], [1,2,3]]$  /* Vdim for each of Cdim. */
-
+/* Serendipity hybrid basis (p=1 conf x Ser p=2 vel). No kernel uses
+   tensor-hybrid surface quadrature helpers, so none are generated. */
+minCdim_serhyb : 1$
+maxCdim_serhyb : 3$
+vDims_serhyb : [[1,2,3], [1,2,3], [1,2,3]]$  /* Vdim for each of Cdim. */
 
 /* GK hybrid basis. */
 minCdim_gkhyb : 1$
@@ -38,10 +38,10 @@ maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
 minCdim      : [minCdim_Ser, minCdim_Tensor]$
 maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
 
-bNameHyb   : ["hyb","serhyb","gkhyb"]$
-minCdimHyb : [minCdim_hyb, minCdim_hyb, minCdim_gkhyb]$
-maxCdimHyb : [maxCdim_hyb, maxCdim_hyb, maxCdim_gkhyb]$
-vDims      : [vDims_hyb, vDims_hyb, vDims_gkhyb]$
+bNameHyb   : ["serhyb","gkhyb"]$
+minCdimHyb : [minCdim_serhyb, minCdim_gkhyb]$
+maxCdimHyb : [maxCdim_serhyb, maxCdim_gkhyb]$
+vDims      : [vDims_serhyb, vDims_gkhyb]$
 
 genSurfQuadEvKernel(dim, basisName, pOrder) := block(
   [vars,basis,surfNodes,numNodes,f_e,dir,xv,surfVars,fOrdR_n,fOrdL_n,fname,fh,n],
@@ -93,11 +93,7 @@ genSurfQuadEvKernelHyb(cdim, vdim, basisName) := block(
   [varsC,bC,varsP,bP,vsub,pdim,f_e,dir,surf_cdim,surf_vdim,
    surfNodes,numNodes,xv,surfVars,fOrdR_n,fOrdL_n,fname,fh,n],
 
-  if basisName = "hyb" then (
-    [varsC,bC,varsP,bP] : loadPhaseBasis(basisName, cdim, vdim, 1)
-  ) elseif basisName = "tenhyb" then (
-    [varsC,bC,varsP,bP] : loadTensorHybridBasis(basisName, cdim, vdim)
-  ) elseif basisName = "serhyb" then (
+  if basisName = "serhyb" then (
     [varsC,bC,varsP,bP] : loadSerHybridBasis(cdim, vdim)
   ) elseif basisName = "gkhyb" then (
     [varsC,bC,varsP,bP,vsub] : loadGkBasis(basisName, cdim, vdim, 1)
@@ -112,11 +108,9 @@ genSurfQuadEvKernelHyb(cdim, vdim, basisName) := block(
     surf_cdim : cdim,  surf_vdim : vdim,
     if dir > cdim then (surf_vdim : vdim-1) else (surf_cdim : cdim-1),
     /* Surface nodes given by tensor product of Gauss-Legendre quadrature points */
-    if basisName = "hyb" or basisName = "serhyb" then (
+    if basisName = "serhyb" then (
       /* 2 conf x 3 vel Gauss-Legendre nodes (the p=1 LBO surface quadrature). */
       surfNodes : gaussOrdHyb(1+1, surf_cdim, surf_vdim)
-    ) elseif basisName = "tenhyb" then (
-      surfNodes : gaussOrdTenHyb(2, 4, surf_cdim, surf_vdim)
     ) elseif basisName = "gkhyb" then (
       varsV : listify(setdifference(setify(varsP),setify(varsC))), 
       surfcvars : delete(xv, varsC),

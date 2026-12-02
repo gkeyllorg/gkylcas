@@ -1,0 +1,100 @@
+/* The flux kernels that exist: one list per generating driver.
+
+   Each driver generates exactly its list, and ms-vlasov-header.mac declares
+   exactly these lists in gkyl_flux_vlasov_kernels.h, so the header and the
+   kernels cannot drift apart:
+     vlasovVelFluxKernels()  -> vlasov/ms-vlasovVelFluxSurf.mac
+     triadConfFluxKernels()  -> triads/ms-triadConfFluxSurf.mac
+     triadVelFluxKernels()   -> triads/ms-triadVelFluxSurf.mac
+
+   A kernel is the record [family, name, dir, c, v, basis, polyOrder, ho, rep]:
+     family  selects the generating function and the declaration,
+     dir     the surface direction (x, y, z or vx, vy, vz, by family),
+     ho      true for the higher-order (four-point) velocity quadrature,
+     rep     the Hamiltonian representation (vel_dense, vel_sparse, phase),
+             "" for families without one.
+   Serendipity p = 1 is the Serendipity hybrid and tensor p = 1 the tensor
+   hybrid (p = 2 velocity basis in both). The phase-space, quadrature-variant
+   and name helpers are those of vlasov-kernel-lists.mac. */
+
+load("vlasov/vlasov/vlasov-kernel-lists.mac")$
+
+/* Velocity-direction alpha producers and Lax fluxes. */
+vlasovVelFluxKernels() := block([out, ps, b, c, v, p, qv, si, ho, dir, rep, vlab],
+  out : [],
+  vlab : ["vx", "vy", "vz"],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    for qv in vlasovQuadVariants(b, p) do (
+      [si, ho] : qv,
+      /* Potential force: only along directions with a configuration-space gradient. */
+      for dir : 1 thru min(c, v) do
+        out : endcons(["phi", vlasovKernelName(sconcat("phi_", si, "alpha_quad_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, ""], out),
+      for dir : 1 thru v do (
+        out : endcons(["E", vlasovKernelName(sconcat("E_", si, "alpha_quad_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, ""], out),
+        /* Magnetic force: needs two velocity dimensions. No phase-space Hamiltonian
+           flavor for tensor p > 1 (cubic representation) or above four dimensions at p > 1. */
+        if (v > 1) then (
+          for rep in ["vel_dense", "vel_sparse", "phase"] do (
+            if not(rep = "phase" and p > 1 and (b = "tensor" or c+v >= 5)) then
+              out : endcons(["B", vlasovKernelName(sconcat("B_", si, "hamil_", rep, "_alpha_quad_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, rep], out)
+          )
+        ),
+        out : endcons(["rad", vlasovKernelName(sconcat("rad_", si, "alpha_quad_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, ""], out),
+        out : endcons(["lax_vel", vlasovKernelName(sconcat(si, "lax_flux_nodal_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, ""], out)
+      ),
+      /* Phase-space Hamiltonian: Serendipity and the tensor hybrid (no phase
+         representation for tensor p > 1), at most four dimensions for p > 1. */
+      if ((b = "ser" or p = 1) and not(c+v >= 5 and p > 1)) then (
+        for dir : 1 thru min(c, v) do
+          out : endcons(["hamil_phase_vel", vlasovKernelName(sconcat("hamil_phase_", si, "alpha_quad_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, ""], out)
+      )
+    )
+  ),
+  out
+)$
+
+/* Configuration-direction Lax fluxes and Hamiltonian alpha producers. */
+triadConfFluxKernels() := block([out, ps, b, c, v, p, qv, si, ho, dir, rep, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 1], false, false) do (
+    [b, c, v, p] : ps,
+    for qv in vlasovQuadVariants(b, p) do (
+      [si, ho] : qv,
+      for dir : 1 thru c do (
+        out : endcons(["lax_conf", vlasovKernelName(sconcat(si, "lax_flux_nodal_"), clab[dir], c, v, b, p), dir, c, v, b, p, ho, ""], out),
+        /* Every representation for Serendipity p > 1 (vel_sparse only at v > 1,
+           phase at most four dimensions); only phase for the p = 1 hybrids, whose
+           triads use the nodal producers of triads/ms-triadNodal.mac. */
+        for rep in ["vel_dense", "vel_sparse", "phase"] do (
+          if not(rep = "vel_sparse" and v = 1) and not(rep = "phase" and c+v >= 5 and p > 1)
+             and not(p = 1 and rep # "phase") then
+            out : endcons(["hamil_conf", vlasovKernelName(sconcat("hamil_", rep, "_", si, "alpha_quad_"), clab[dir], c, v, b, p), dir, c, v, b, p, ho, rep], out)
+        )
+      )
+    )
+  ),
+  out
+)$
+
+/* Non-canonical (triad) velocity-direction Hamiltonian alpha producers:
+   Serendipity p = 2 only (the p = 1 hybrids use triads/ms-triadNodal.mac). */
+triadVelFluxKernels() := block([out, ps, b, c, v, p, qv, si, ho, dir, rep, vlab],
+  out : [],
+  vlab : ["vx", "vy", "vz"],
+  for ps in vlasovPhaseSpaces(["ser"], [2], [2], false, false) do (
+    [b, c, v, p] : ps,
+    for qv in vlasovQuadVariants(b, p) do (
+      [si, ho] : qv,
+      for dir : 1 thru v do (
+        /* vel_sparse only at v > 1, phase at most four dimensions. */
+        for rep in ["vel_dense", "vel_sparse", "phase"] do (
+          if not(rep = "vel_sparse" and v = 1) and not(rep = "phase" and c+v >= 5) then
+            out : endcons(["nc_hamil_vel", vlasovKernelName(sconcat("nc_hamil_", rep, "_", si, "alpha_quad_"), vlab[dir], c, v, b, p), dir, c, v, b, p, ho, rep], out)
+        )
+      )
+    )
+  ),
+  out
+)$

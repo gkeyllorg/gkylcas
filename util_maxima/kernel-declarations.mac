@@ -1,0 +1,46 @@
+/* Write C kernel declarations from a kernel list, the list the generating
+   driver loops over, so a header declares exactly the kernels that exist.
+
+   A kernel record is a list [family, name, ...]: family selects the record's
+   signature, name is the C function name, and the remaining entries are the
+   family's generation parameters (read only by the drivers and by groupKey).
+   signatures is a list of [family, [returnType, [argument, ...]]]. */
+
+/* One declaration per record, each on one line, after the comment title.
+   groupKey(record) labels the record's block (its phase space, say); a blank
+   line separates consecutive blocks. A family without a signature is an error. */
+printKernelDeclarations(f, deco, title, kernels, signatures, groupKey) := block([k, sig, key, prevKey],
+  printf(f, "// ~a~%", title),
+  prevKey : [],
+  for k in kernels do (
+    key : apply(groupKey, [k]),
+    if (key # prevKey and prevKey # []) then printf(f, "~%"),
+    prevKey : key,
+    sig : assoc(k[1], signatures),
+    if (sig = false) then error("printKernelDeclarations: no signature for kernel family", k[1]),
+    printf(f, "~a~a ~a(~{~a~^, ~});~%", deco, sig[1], k[2], sig[2])
+  ),
+  printf(f, "~%")
+)$
+
+/* Records of the companion functions a kernel file defines next to each kernel
+   (per-node or per-stage pieces, say). companions is a list of
+   [family, [[suffix, returnType, [argument, ...]], ...]]: every kernel of that
+   family has the companions <name><suffix>, in the order given. Returns
+   [records, signatures] for printKernelDeclarations; a companion record is the
+   kernel's record with family and name extended by the suffix. A family
+   without an entry has no companions. */
+kernelCompanions(kernels, companions) := block([recs, sigs, k, comp, c, fam],
+  recs : [],
+  sigs : [],
+  for k in kernels do (
+    comp : assoc(k[1], companions),
+    if (comp # false) then
+      for c in comp do (
+        fam : sconcat(k[1], c[1]),
+        recs : endcons(append([fam, sconcat(k[2], c[1])], rest(k, 2)), recs),
+        if (assoc(fam, sigs) = false) then sigs : endcons([fam, [c[2], c[3]]], sigs)
+      )
+  ),
+  [recs, sigs]
+)$

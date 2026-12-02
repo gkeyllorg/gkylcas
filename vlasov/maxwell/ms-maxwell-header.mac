@@ -1,64 +1,37 @@
-/* Generate the header file for Maxwell's equation kernels. */
+/* Generate the header file for Maxwell's equation kernels. It declares exactly
+   the kernels listed in maxwell-kernel-lists.mac, the lists the generating
+   drivers use. */
 
-/* ...... USER INPUTS........ */
+load("vlasov/maxwell/maxwell-kernel-lists.mac")$
+load("util_maxima/kernel-declarations.mac")$
 
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 3$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
+/* Return type and arguments of each kernel family. */
+maxwellSignatures : [
+  ["vol", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx", "const double *jacob_pos",
+    "const double *q", "double* GKYL_RESTRICT out"]]],
+  ["surf", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx", "const double *jacob_pos_l",
+    "const double *jacob_pos_c", "const double *jacob_pos_r", "const double *ql", "const double *qc", "const double *qr",
+    "double* GKYL_RESTRICT out"]]],
+  ["boundary_surf", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx",
+    "const double *jacob_pos_edge", "const double *jacob_pos_skin", "const int edge", "const double *qedge",
+    "const double *qskin", "double* GKYL_RESTRICT out"]]],
+  ["calc_BB", ["void", ["const double *em", "double* GKYL_RESTRICT out"]]],
+  ["set_bvar", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *BB"]]],
+  ["copy_bvar", ["void", ["int count", "struct gkyl_nmat *x", "const double *em", "int* cell_avg_magB2",
+    "double* GKYL_RESTRICT bvar", "double* GKYL_RESTRICT bvar_surf"]]],
+  ["calc_num_ExB", ["void", ["const double *em", "double* GKYL_RESTRICT out"]]],
+  ["set_ExB", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *num_ExB"]]],
+  ["copy_ExB", ["void", ["int count", "struct gkyl_nmat *x", "const double *em", "int* cell_avg_magB2",
+    "double* GKYL_RESTRICT ExB", "double* GKYL_RESTRICT ExB_surf"]]],
+  ["div_b", ["void", ["const double *dxv", "const double *bvar_surf_l", "const double *bvar_surf_c",
+    "const double *bvar_surf_r", "const double *bvar_c", "double* GKYL_RESTRICT max_b", "double* GKYL_RESTRICT div_b"]]],
+  ["vars_limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn",
+    "const struct gkyl_wave_cell_geom *geom", "double *em_l", "double *em_c", "double *em_r"]]],
+  ["bvar_nodal", ["int", ["const double *em", "double* GKYL_RESTRICT b"]]]
+]$
 
-/* Tensor product basis. */
-/* Note that Serendipity, p = 1, is equivalent to Tensor */
-/* Thus no need to calculate p = 1 Tensor basis */
-minPolyOrder_Tensor : 2$
-maxPolyOrder_Tensor : 3$
-minCdim_Tensor : 2$
-maxCdim_Tensor : 3$
-
-/* ...... END OF USER INPUTS........ */
-
-cvars : [x, y, z]$
-
-bName        : ["ser", "tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-
-printPrototype(deco, ci, vi, bStr, pi) := block([si],
-
-  printf(fh, "~adouble maxwell_vol_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  for si : 1 thru ci do (
-    printf(fh, "~adouble maxwell_surf~a_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos_l, const double *jacob_pos_c, const double *jacob_pos_r, const double *ql, const double *qc, const double *qr, double* GKYL_RESTRICT out); ~%", deco, cvars[si], ci, bStr, pi)
-  ),
-  for si : 1 thru ci do (
-    printf(fh, "~adouble maxwell_boundary_surf~a_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos_edge, const double *jacob_pos_skin, const int edge, const double *qedge, const double *qskin, double* GKYL_RESTRICT out); ~%", deco, cvars[si], ci, bStr, pi)
-  ),
-  printf(fh, "~%")
-)$
-
-printEmVarsPrototype(deco, ci, bStr, pi) := block([si],
-  /* Direct nodal normalization b = B/|B| (p=1 only, PKPM solver; see em-bvar-nodal.mac). */
-  if (pi = 1 and bStr = "ser") then (
-    printf(fh, "~aint em_bvar_nodal_~ax_~a_p~a(const double *em, double* GKYL_RESTRICT b); ~%", deco, ci, bStr, pi)
-  ),
-  printf(fh, "~avoid em_calc_BB_~ax_~a_p~a(const double *em, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid em_calc_num_ExB_~ax_~a_p~a(const double *em, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
-  printf(fh, "~aint em_set_bvar_~ax_~a_p~a(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *BB); ~%", deco, ci, bStr, pi),
-  printf(fh, "~aint em_set_ExB_~ax_~a_p~a(int count, struct gkyl_nmat *A, struct gkyl_nmat *rhs, const double *num_ExB); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid em_copy_bvar_~ax_~a_p~a(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, 
-    double* GKYL_RESTRICT bvar, double* GKYL_RESTRICT bvar_surf); ~%", deco, ci, bStr, pi),
-  printf(fh, "~avoid em_copy_ExB_~ax_~a_p~a(int count, struct gkyl_nmat *x, const double *em, int* cell_avg_magB2, 
-    double* GKYL_RESTRICT ExB, double* GKYL_RESTRICT ExB_surf); ~%", deco, ci, bStr, pi),
-  for si : 1 thru ci do (
-    printf(fh, "~avoid em_div_b_~a_~ax_~a_p~a(const double *dxv, 
-      const double *bvar_surf_l, const double *bvar_surf_c, const double *bvar_surf_r, 
-      const double *bvar_c, double* GKYL_RESTRICT max_b, double* GKYL_RESTRICT div_b); ~%", deco, cvars[si], ci, bStr, pi), 
-    printf(fh, "~avoid em_vars_limiter~a_~ax_~a_p~a(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, double *em_l, double *em_c, double *em_r); ~%", deco, cvars[si], ci, bStr, pi)
-  ),
-  printf(fh, "~%")
-)$
+/* Kernels are grouped by configuration space [basis, c, p]. */
+maxwellGroup(k) := [k[5], k[4], k[6]]$
 
 /* ............ Write out the C header file ............ */
 fh : openw("~/max-out/gkyl_maxwell_kernels.h")$
@@ -75,21 +48,14 @@ printf(fh, "typedef struct { double c, chi, gamma; } gkyl_maxwell_inp; ~%")$
 printf(fh, "~%")$
 
 decorator : "GKYL_CU_DH "$
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-    minPolyOrderB : minPolyOrder[bInd],
-    maxPolyOrderB : maxPolyOrder[bInd],
-    if (c=3 and maxPolyOrderB > 2) then maxPolyOrderB : 2,
-    for polyOrder : minPolyOrderB thru maxPolyOrderB do (
-      printPrototype(decorator, c, v, bName[bInd], polyOrder)
-    ),
-
-    if (c>1 and bName[bInd] = "ser") then maxPolyOrderB : 1,
-    for polyOrder : minPolyOrderB thru maxPolyOrderB do (
-      printEmVarsPrototype(decorator, c, bName[bInd], polyOrder)
-    )    
-  )
-);
+for kl in [["Volume terms (maxwell/ms-maxwell-vol.mac).", maxwellVolKernels()],
+           ["Surface terms (maxwell/ms-maxwell-surf.mac).", maxwellSurfKernels()],
+           ["Boundary-flux updates (maxwell/ms-maxwell-boundary-surf.mac).", maxwellBoundarySurfKernels()],
+           ["Magnetic unit vector and tensor, E x B velocity (maxwell/ms-em-vars.mac).", emVarsKernels()],
+           ["div(b) and max(|b_i|) (maxwell/ms-em-div-b.mac).", emDivBKernels()],
+           ["Slope limiter of the EM variables (maxwell/ms-em-vars-limiter.mac).", emVarsLimiterKernels()],
+           ["Nodal magnetic unit vector (maxwell/ms-em-bvar-nodal.mac).", emBvarNodalKernels()]] do
+  printKernelDeclarations(fh, decorator, kl[1], kl[2], maxwellSignatures, maxwellGroup)$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
 /* ............ Finished writing out the C header file ............ */

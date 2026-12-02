@@ -40,64 +40,41 @@ genDGdiffVlasovKernelVolInDir(fh, funcNm, cdim, basisType, polyOrder, diffOrder,
   printf(fh, "}~%")
 )$
 
-getDirCombos(varsIn) := block([pss,ps,combos],
-  pss    : listify(powerset(setify(varsIn))),
-  ps     : makelist(listify(pss[i]),i,1,length(pss)),
-  combos : sublist(ps, lambda([x], length(x)>0)),
-  return(combos)
+/* The per-direction functions funcNm_<const|var>coeff_diff<dir>, dir = 1..cdim, that
+   the direction-combination kernels of genDGdiffVlasovKernelVolDirs call; written
+   once per coefficient type and file, before those kernels. */
+genDGdiffVlasovKernelVolHelpers(fh, funcNm, cdim, basisType, polyOrder, diffOrder, constCoeff) := block([dir],
+  for dir : 1 thru cdim do (
+    genDGdiffVlasovKernelVolInDir(fh, funcNm, cdim, basisType, polyOrder, diffOrder, dir, constCoeff),
+    printf(fh, "~%")
+  )
 )$
 
-genDGdiffVlasovKernelVol(fh, funcNm, cdim, basisType, polyOrder, diffOrder) := block(
-  [vars,basis,diffDirCombos,cI,dir,diffDirs,diffDirNum,diffDirInP,diffDirsStr,dI],
-
-  printf(fh, "#include <gkyl_dg_diffusion_vlasov_kernels.h>~%"),
-  printf(fh, "~%"),
+/* The kernel funcNm_<const|var>coeff_diffdirs<dirs>: the CFL frequency of the diffusion
+   in the configuration-space directions dirs (indices), summed from the per-direction
+   functions. The caller writes the file's include. The kernels that exist are listed
+   in dg-diffusion-vlasov-kernel-lists.mac. */
+genDGdiffVlasovKernelVolDirs(fh, funcNm, cdim, basisType, polyOrder, constCoeff, dirs) := block(
+  [vars,basis,coeffType,diffDirsStr,dI],
 
   [vars, basis] : loadBasis(basisType, cdim, polyOrder),
+  coeffType : if constCoeff then "const" else "var",
 
-  /* Combinations of directions in which to apply diffusion. */
-  diffDirCombos : getDirCombos(vars),
+  diffDirsStr : "",
+  for dI in dirs do (diffDirsStr : sconcat(diffDirsStr,string(vars[dI]))),
 
-  diffCoeffType : [true, false],
-  /* Let's not generate inhomogeneous hyperdiff for now. */
-  if (diffOrder>2) then (diffCoeffType : [true]),
+  printf(fh, "GKYL_CU_DH double ~a_~acoeff_diffdirs~a(const double *w, const double *dx, const double *coeff, const double *q, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, coeffType, diffDirsStr),
 
-  /* Loop over const/var diffusion coefficient. */
-  for cI in diffCoeffType do (
-    if cI then (
-      coeffType : "const"
-    ) else (
-      coeffType : "var"
-    ),
+  printf(fh, "  double cflFreq = 0.;~%"),
+  printf(fh, "  ~%"),
 
-    /* Print functions with volume contribution from each direction. */
-    for dir : 1 thru cdim do (
-      genDGdiffVlasovKernelVolInDir(fh, funcNm, cdim, basisType, polyOrder, diffOrder, dir, cI),
-      printf(fh, "~%")
-    ),
-    
-    for diffDirs in diffDirCombos do (
-  
-      diffDirNum : length(diffDirs),
-      diffDirInP : makelist(sublist_indices(vars,lambda([x], x=diffDirs[i]))[1],i,1,diffDirNum),
-  
-      diffDirsStr :"",
-      for dI in diffDirInP do (diffDirsStr : sconcat(diffDirsStr,string(vars[dI]))),
-  
-      printf(fh, "GKYL_CU_DH double ~a_~acoeff_diffdirs~a(const double *w, const double *dx, const double *coeff, const double *q, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, coeffType, diffDirsStr),
-  
-      printf(fh, "  double cflFreq = 0.;~%"),
-      printf(fh, "  ~%"),
-  
-      /* Add contribution from diffusion in each direction. */
-      for dI in diffDirInP do (
-        printf(fh, "  cflFreq += ~a_~acoeff_diff~a(w, dx, coeff, q, out);~%", funcNm, coeffType, vars[dI])
-      ),
-      printf(fh, "~%"),
-  
-      printf(fh, "  return cflFreq;~%"),
-      printf(fh, "}~%"),
-      printf(fh, "~%")
-    )
-  )
+  /* Add contribution from diffusion in each direction. */
+  for dI in dirs do (
+    printf(fh, "  cflFreq += ~a_~acoeff_diff~a(w, dx, coeff, q, out);~%", funcNm, coeffType, vars[dI])
+  ),
+  printf(fh, "~%"),
+
+  printf(fh, "  return cflFreq;~%"),
+  printf(fh, "}~%"),
+  printf(fh, "~%")
 )$

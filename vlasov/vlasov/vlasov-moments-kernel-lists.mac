@@ -1,0 +1,50 @@
+/* The Vlasov moment kernels that exist:
+     vlasovMomentsKernels() -> vlasov/ms-vlasovMoments.mac
+   The driver generates exactly this list, and ms-vlasov-moments-header.mac
+   declares exactly it in gkyl_mom_vlasov_kernels.h, so the header and the
+   kernels cannot drift apart.
+
+   A kernel is a record laid out as in vlasov-kernel-lists.mac,
+   [family, name, dir, c, v, basis, polyOrder, ho, rep], with dir = 0 and
+   ho = false (moments have neither): family is the moment (M0, M2ij, M3ijk,
+   M1i, M2, M3i, five_moments, int_five_moments, M0_upper, M0_lower) and rep the
+   Hamiltonian representation of the Hamiltonian moments (vel_dense,
+   vel_sparse, phase), "" for the others. All moments of a phase space share
+   one file, in list order. Serendipity p = 1 is the Serendipity hybrid and
+   tensor p = 1 the tensor hybrid (p = 2 velocity basis in both). */
+
+load("vlasov/vlasov/vlasov-kernel-lists.mac")$
+
+/* Record of the moment fam named <head>_<c>x<v>v_<basis>_p<p> on the phase space ps = [basis, c, v, p]. */
+vlasovMomentRecord(fam, head, rep, ps) := block([b, c, v, p],
+  [b, c, v, p] : ps,
+  [fam, vlasovKernelName(head, "", c, v, b, p), 0, c, v, b, p, false, rep]
+)$
+
+vlasovMomentsKernels() := block([out, ps, b, c, v, p, rep, mom],
+  out : [],
+  for ps in vlasovPhaseSpaces(["ser", "tensor"], [1, 1], [2, 2], true, true) do (
+    [b, c, v, p] : ps,
+    for mom in ["M0", "M2ij", "M3ijk"] do
+      out : endcons(vlasovMomentRecord(mom, sconcat("mom_vlasov_", mom), "", ps), out),
+    /* Velocity-space Hamiltonian moments. Sparse (separable) only at v > 1: in
+       1V sparse and dense are identical and the kernel tables alias the 1V
+       sparse entries to dense. The energy flux M3i only in the Serendipity
+       kernel tables. */
+    for rep in (if (v > 1) then ["vel_dense", "vel_sparse"] else ["vel_dense"]) do
+      for mom in ["M1i", "M2", "M3i", "five_moments", "int_five_moments"] do
+        if not(mom = "M3i" and b # "ser") then
+          out : endcons(vlasovMomentRecord(mom, sconcat("mom_vlasov_hamil_", rep, "_", mom), rep, ps), out),
+    /* Partial (threshold) M0 moments: 1V only for now. */
+    if (v = 1) then
+      for mom in ["M0_upper", "M0_lower"] do
+        out : endcons(vlasovMomentRecord(mom, sconcat("mom_vlasov_", mom), "", ps), out),
+    /* Phase-space Hamiltonian moments (canonical-PB/triads): Serendipity and the
+       tensor p = 1 hybrid (no phase representation for tensor p > 1), and no
+       p > 1 kernels in five and six dimensions. */
+    if not(p > 1 and (b = "tensor" or c+v >= 5)) then
+      for mom in ["M1i", "M2", "five_moments", "int_five_moments"] do
+        out : endcons(vlasovMomentRecord(mom, sconcat("mom_vlasov_hamil_phase_", mom), "phase", ps), out)
+  ),
+  out
+)$

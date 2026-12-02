@@ -1,0 +1,121 @@
+/* The Maxwell kernels that exist: one list per generating driver.
+
+   Each driver generates exactly its list, and ms-maxwell-header.mac declares
+   exactly these lists in gkyl_maxwell_kernels.h, so the header and the
+   kernels cannot drift apart:
+     maxwellVolKernels()           -> ms-maxwell-vol.mac
+     maxwellSurfKernels()          -> ms-maxwell-surf.mac
+     maxwellBoundarySurfKernels()  -> ms-maxwell-boundary-surf.mac
+     emVarsKernels()               -> ms-em-vars.mac
+     emDivBKernels()               -> ms-em-div-b.mac
+     emVarsLimiterKernels()        -> ms-em-vars-limiter.mac
+     emBvarNodalKernels()          -> ms-em-bvar-nodal.mac
+
+   A kernel is the record [family, name, dir, c, basis, polyOrder]: family
+   selects the generating function and the declaration, dir the surface
+   direction (x, y, z), 0 for kernels without one. Each kernel is the only
+   function of the file <name>.c. */
+
+/* Configuration spaces [basis, c, p] of the Maxwell field kernels: Serendipity
+   1x-3x at p = 1-3 and tensor 2x-3x at p = 2-3 (tensor p = 1 and tensor 1x are
+   the Serendipity bases); p = 3 only up to 2x. */
+maxwellConfSpaces() := block([out, c, p],
+  out : [],
+  for c : 1 thru 3 do for p : 1 thru (if c = 3 then 2 else 3) do out : endcons(["ser", c, p], out),
+  for c : 2 thru 3 do for p : 2 thru (if c = 3 then 2 else 3) do out : endcons(["tensor", c, p], out),
+  out
+)$
+
+/* Configuration spaces [basis, c, p] of the derived EM variables (b, bb, ExB,
+   div(b) and the slope limiter): Serendipity p = 1 (and p = 2, 3 in 1x), tensor
+   p = 2 from 2x up to tensorMaxC. */
+emConfSpaces(tensorMaxC) := block([out, c, p],
+  out : [],
+  for c : 1 thru 3 do for p : 1 thru (if c = 1 then 3 else 1) do out : endcons(["ser", c, p], out),
+  for c : 2 thru tensorMaxC do out : endcons(["tensor", c, 2], out),
+  out
+)$
+
+/* Kernel name: <head><direction>_<c>x_<basis>_p<p>. */
+maxwellName(head, dirLabel, c, b, p) := sconcat(head, dirLabel, "_", c, "x_", b, "_p", p)$
+
+/* Volume terms of Maxwell's equations. */
+maxwellVolKernels() := block([out, cs, b, c, p],
+  out : [],
+  for cs in maxwellConfSpaces() do (
+    [b, c, p] : cs,
+    out : endcons(["vol", maxwellName("maxwell_vol", "", c, b, p), 0, c, b, p], out)
+  ),
+  out
+)$
+
+/* Surface terms of Maxwell's equations. */
+maxwellSurfKernels() := block([out, cs, b, c, p, dir, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for cs in maxwellConfSpaces() do (
+    [b, c, p] : cs,
+    for dir : 1 thru c do
+      out : endcons(["surf", maxwellName("maxwell_surf", clab[dir], c, b, p), dir, c, b, p], out)
+  ),
+  out
+)$
+
+/* Boundary-flux (absorbing) updates of the skin cells. */
+maxwellBoundarySurfKernels() := block([out, cs, b, c, p, dir, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for cs in maxwellConfSpaces() do (
+    [b, c, p] : cs,
+    for dir : 1 thru c do
+      out : endcons(["boundary_surf", maxwellName("maxwell_boundary_surf", clab[dir], c, b, p), dir, c, b, p], out)
+  ),
+  out
+)$
+
+/* Magnetic unit vector and tensor b_i, b_i b_j and the E x B velocity, each in
+   three steps: weak products, the weak-division matrices (or 1/|B|^2 at p = 1),
+   and the copy of the solution. */
+emVarsKernels() := block([out, cs, b, c, p, fam],
+  out : [],
+  for cs in emConfSpaces(3) do (
+    [b, c, p] : cs,
+    for fam in ["calc_BB", "set_bvar", "copy_bvar", "calc_num_ExB", "set_ExB", "copy_ExB"] do
+      out : endcons([fam, maxwellName(sconcat("em_", fam), "", c, b, p), 0, c, b, p], out)
+  ),
+  out
+)$
+
+/* div(b) and the max(|b_i|) penalization, per direction. */
+emDivBKernels() := block([out, cs, b, c, p, dir, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for cs in emConfSpaces(3) do (
+    [b, c, p] : cs,
+    for dir : 1 thru c do
+      out : endcons(["div_b", maxwellName("em_div_b_", clab[dir], c, b, p), dir, c, b, p], out)
+  ),
+  out
+)$
+
+/* Slope limiter of the EM variables, per direction (tensor 2x only). */
+emVarsLimiterKernels() := block([out, cs, b, c, p, dir, clab],
+  out : [],
+  clab : ["x", "y", "z"],
+  for cs in emConfSpaces(2) do (
+    [b, c, p] : cs,
+    for dir : 1 thru c do
+      out : endcons(["vars_limiter", maxwellName("em_vars_limiter", clab[dir], c, b, p), dir, c, b, p], out)
+  ),
+  out
+)$
+
+/* Magnetic unit vector b = B/|B| by direct nodal normalization: Serendipity
+   p = 1 only (the 2-point rule makes the nodal-to-modal map square; PKPM keeps
+   b at p = 1). */
+emBvarNodalKernels() := block([out, c],
+  out : [],
+  for c : 1 thru 3 do
+    out : endcons(["bvar_nodal", maxwellName("em_bvar_nodal", "", c, "ser", 1), 0, c, "ser", 1], out),
+  out
+)$
