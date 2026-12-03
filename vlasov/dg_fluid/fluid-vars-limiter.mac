@@ -11,7 +11,7 @@ fpprec : 24$
    with the waves of the isothermal flux Jacobian at the cell average (the Roe waves of the
    isothermal wave equation for equal left and right states, whose solvers are not inlined). */
 calcEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
-  [varsC, bC, NC, numEq, flds, rotLocal, s, k],
+  [varsC, bC, NC, numEq, flds, rotLocal, s, k, midComps, numAmp, midIdx, fl, j],
 
   kill(varsC, bC),
 
@@ -86,50 +86,86 @@ calcEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
   printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); ~%", rotLocal),
   printf(fh, "~%"),
 
-  /* Compute local waves and speeds at interface */
-  for s in ["l", "c", "r"] do
-    printf(fh, "  double waves_slope_~a[~a] = {0.0}; ~%", s, 3*numEq),
+  /* Characteristic amplitudes of the three slopes on the eigenvectors of the flux Jacobian at
+     the cell average, which is computed once. The two sound waves are an amplitude times a
+     fixed vector and minmod(k x, k y, k z) = k minmod(x, y, z), so they are limited through
+     their amplitudes; the middle wave (entropy and shear lumped, as in the Roe waves of the
+     wave equation objects) is limited component by component. amp_*: [sound wave u - a,
+     sound wave u + a, components of the middle wave]. */
+  midComps : if isIso then [3, 4] else [1, 2, 3, 4, 5],
+  numAmp : 2 + length(midComps),
   if isIso then (
-    printf(fh, "  // Waves of the isothermal flux Jacobian at the cell average: the two sound waves ~%"),
-    printf(fh, "  // (u -+ vt) and the shear wave (u). ~%"),
+    printf(fh, "  // Flux Jacobian of the isothermal equations at the cell average: the sound waves ~%"),
+    printf(fh, "  // (u -+ vt), by their amplitudes, and the shear wave (u), by its components. ~%"),
     printf(fh, "  const double vt = container_of(wv_eqn, struct wv_iso_euler, eqn)->vt; ~%"),
-    printf(fh, "  const double u_n = q_c_local[1]/q_c_local[0]; ~%"),
-    printf(fh, "  const double u_t1 = q_c_local[2]/q_c_local[0]; ~%"),
-    printf(fh, "  const double u_t2 = q_c_local[3]/q_c_local[0]; ~%"),
+    printf(fh, "  const double rrho = 1.0/q_c_local[0]; ~%"),
+    printf(fh, "  const double rvt = 1.0/vt; ~%"),
+    printf(fh, "  const double u = q_c_local[1]*rrho; ~%"),
+    printf(fh, "  const double v = q_c_local[2]*rrho; ~%"),
+    printf(fh, "  const double w = q_c_local[3]*rrho; ~%"),
+    printf(fh, "  const double evec_m[~a] = {1.0, u - vt, v, w}; ~%", numEq),
+    printf(fh, "  const double evec_p[~a] = {1.0, u + vt, v, w}; ~%", numEq),
     for s in [["l", "delta_l"], ["c", "delta_c_local"], ["r", "delta_r"]] do (
-      printf(fh, "  const double am_~a = 0.5*(~a[0]*(vt + u_n) - ~a[1])/vt; ~%", s[1], s[2], s[2]),
-      printf(fh, "  const double ap_~a = 0.5*(~a[0]*(vt - u_n) + ~a[1])/vt; ~%", s[1], s[2], s[2]),
-      printf(fh, "  waves_slope_~a[0] = am_~a; ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[1] = am_~a*(u_n - vt); ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[2] = am_~a*u_t1; ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[3] = am_~a*u_t2; ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[6] = ~a[2] - ~a[0]*u_t1; ~%", s[1], s[2], s[2]),
-      printf(fh, "  waves_slope_~a[7] = ~a[3] - ~a[0]*u_t2; ~%", s[1], s[2], s[2]),
-      printf(fh, "  waves_slope_~a[8] = ap_~a; ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[9] = ap_~a*(u_n + vt); ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[10] = ap_~a*u_t1; ~%", s[1], s[1]),
-      printf(fh, "  waves_slope_~a[11] = ap_~a*u_t2; ~%", s[1], s[1])
+      printf(fh, "  const double amp_~a[~a] = {0.5*(~a[0]*(vt + u) - ~a[1])*rvt, 0.5*(~a[0]*(vt - u) + ~a[1])*rvt, ~%",
+        s[1], numAmp, s[2], s[2], s[2], s[2]),
+      printf(fh, "    ~a[2] - ~a[0]*v, ~a[3] - ~a[0]*w}; ~%", s[2], s[2], s[2], s[2])
     )
   ) else (
-    printf(fh, "  double speeds[3] = {0.0}; ~%"),
-    printf(fh, "  double my_max_speed_l = wave_roe(wv_eqn, delta_l, q_c_local, q_c_local, waves_slope_l, speeds); ~%"),
-    printf(fh, "  double my_max_speed_c = wave_roe(wv_eqn, delta_c_local, q_c_local, q_c_local, waves_slope_c, speeds); ~%"),
-    printf(fh, "  double my_max_speed_r = wave_roe(wv_eqn, delta_r, q_c_local, q_c_local, waves_slope_r, speeds); ~%")
+    printf(fh, "  // Flux Jacobian of the Euler equations at the cell average (the Roe average of two ~%"),
+    printf(fh, "  // equal states): the sound waves (u -+ a), by their amplitudes, and the middle wave ~%"),
+    printf(fh, "  // (u: entropy and shear), by its components. ~%"),
+    printf(fh, "  const double g1 = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma - 1.0; ~%"),
+    printf(fh, "  const double rrho = 1.0/q_c_local[0]; ~%"),
+    printf(fh, "  const double u = q_c_local[1]*rrho; ~%"),
+    printf(fh, "  const double v = q_c_local[2]*rrho; ~%"),
+    printf(fh, "  const double w = q_c_local[3]*rrho; ~%"),
+    printf(fh, "  const double q2 = u*u + v*v + w*w; ~%"),
+    printf(fh, "  const double enth = (q_c_local[4] + g1*(q_c_local[4] - 0.5*q_c_local[0]*q2))*rrho; ~%"),
+    printf(fh, "  const double aa2 = g1*(enth - 0.5*q2); ~%"),
+    printf(fh, "  const double a = sqrt(aa2); ~%"),
+    printf(fh, "  const double ra = 1.0/a; ~%"),
+    printf(fh, "  const double g1a2 = g1/aa2; ~%"),
+    printf(fh, "  const double euv = enth - q2; ~%"),
+    printf(fh, "  const double evec_m[~a] = {1.0, u - a, v, w, enth - u*a}; ~%", numEq),
+    printf(fh, "  const double evec_p[~a] = {1.0, u + a, v, w, enth + u*a}; ~%", numEq),
+    for s in [["l", "delta_l"], ["c", "delta_c_local"], ["r", "delta_r"]] do (
+      printf(fh, "  const double a4_~a = g1a2*(euv*~a[0] + u*~a[1] + v*~a[2] + w*~a[3] - ~a[4]); ~%",
+        s[1], s[2], s[2], s[2], s[2], s[2]),
+      printf(fh, "  const double a2_~a = ~a[2] - v*~a[0]; ~%", s[1], s[2], s[2]),
+      printf(fh, "  const double a3_~a = ~a[3] - w*~a[0]; ~%", s[1], s[2], s[2]),
+      printf(fh, "  const double a5_~a = 0.5*(~a[1] + (a - u)*~a[0] - a*a4_~a)*ra; ~%", s[1], s[2], s[2], s[1]),
+      printf(fh, "  const double a1_~a = ~a[0] - a4_~a - a5_~a; ~%", s[1], s[2], s[1], s[1]),
+      printf(fh, "  const double amp_~a[~a] = {a1_~a, a5_~a, a4_~a, a4_~a*u, a4_~a*v + a2_~a, a4_~a*w + a3_~a, ~%",
+        s[1], numAmp, s[1], s[1], s[1], s[1], s[1], s[1], s[1], s[1]),
+      printf(fh, "    0.5*a4_~a*q2 + a2_~a*v + a3_~a*w}; ~%", s[1], s[1], s[1])
+    )
   ),
   printf(fh, "~%"),
 
-  printf(fh, "  double mm[~a] = {0.0}; ~%", 3*numEq),
-  printf(fh, "  double slope[~a] = {0.0}; ~%", numEq),
-
-  printf(fh, "  for (int i = 0; i < 3; ++i) { ~%"),
-
-  printf(fh, "    mm[~a*i] = gkyl_minmod(waves_slope_c[~a*i], waves_slope_l[~a*i], waves_slope_r[~a*i]); ~%", numEq, numEq, numEq, numEq),
-  for k : 2 thru numEq do
-    printf(fh, "    mm[~a*i+~a] = gkyl_minmod(waves_slope_c[~a*i+~a], waves_slope_l[~a*i+~a], waves_slope_r[~a*i+~a]); ~%", numEq, k-1, numEq, k-1, numEq, k-1, numEq, k-1),
-  printf(fh, "    slope[0] += mm[~a*i]; ~%", numEq),
-  for k : 2 thru numEq do
-    printf(fh, "    slope[~a] += mm[~a*i+~a]; ~%", k-1, numEq, k-1),
+  /* minmod without data-dependent branches: the smallest of three values of one sign, else zero. */
+  printf(fh, "  // minmod of the three slopes of each amplitude (min + max form: no branch on the data), ~%"),
+  printf(fh, "  // its change of the slope of the cell and the size of the three slopes. ~%"),
+  printf(fh, "  double mm[~a], amp_change[~a], amp_size[~a]; ~%", numAmp, numAmp, numAmp),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numAmp),
+  printf(fh, "    const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); ~%"),
+  printf(fh, "    const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); ~%"),
+  printf(fh, "    mm[i] = fmax(amp_min, 0.0) + fmin(amp_max, 0.0); ~%"),
+  printf(fh, "    amp_change[i] = fabs(mm[i] - amp_c[i]); ~%"),
+  printf(fh, "    amp_size[i] = fabs(amp_c[i]) + fabs(amp_l[i]) + fabs(amp_r[i]); ~%"),
   printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Position (0-based) of each component in the amplitudes of the middle wave, -1 if the wave
+     has no such component. */
+  midIdx : lambda([comp], block([pos : sublist_indices(midComps, lambda([c], c = comp))],
+    if length(pos) = 0 then -1 else 1 + pos[1])),
+
+  printf(fh, "  double slope[~a]; ~%", numEq),
+  for k : 1 thru numEq do
+    if midIdx(k) < 0 then
+      printf(fh, "  slope[~a] = mm[0]*evec_m[~a] + mm[1]*evec_p[~a]; ~%", k-1, k-1, k-1)
+    else
+      printf(fh, "  slope[~a] = mm[0]*evec_m[~a] + mm[~a] + mm[1]*evec_p[~a]; ~%", k-1, k-1, midIdx(k), k-1),
   printf(fh, "~%"),
 
   printf(fh, "  // Rotate limited slope back to global coordinates ~%"), 
@@ -149,53 +185,29 @@ calcEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
     printf(fh, "  // Components (in the local frame) whose slope the limiter changed by more than round-off: ~%"),
     printf(fh, "  // the change summed over the waves against the size of the component and of its slopes in ~%"),
     printf(fh, "  // the three cells. ~%"),
-    printf(fh, "  int is_limited[~a] = {0}; ~%", numEq),
-    printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", numEq),
-    printf(fh, "    double slope_change = 0.0; ~%"),
-    printf(fh, "    double slope_size = fabs(q_l_local[k]) + fabs(q_c_local[k]) + fabs(q_r_local[k]); ~%"),
-    printf(fh, "    for (int i = 0; i < 3; ++i) { ~%"),
-    printf(fh, "      slope_change += fabs(mm[~a*i+k] - waves_slope_c[~a*i+k]); ~%", numEq, numEq),
-    printf(fh, "      slope_size += fabs(waves_slope_c[~a*i+k]) + fabs(waves_slope_l[~a*i+k]) + fabs(waves_slope_r[~a*i+k]); ~%", numEq, numEq, numEq),
-    printf(fh, "    } ~%"),
-    printf(fh, "    is_limited[k] = slope_change > 1.0e-12*slope_size; ~%"),
-    printf(fh, "  } ~%"),
+    printf(fh, "  int is_limited[~a]; ~%", numEq),
+    for k : 1 thru numEq do block([chg, siz],
+      chg : sconcat("amp_change[0]*fabs(evec_m[", k-1, "]) + amp_change[1]*fabs(evec_p[", k-1, "])"),
+      siz : sconcat("amp_size[0]*fabs(evec_m[", k-1, "]) + amp_size[1]*fabs(evec_p[", k-1, "])"),
+      if midIdx(k) >= 0 then (
+        chg : sconcat(chg, " + amp_change[", midIdx(k), "]"),
+        siz : sconcat(siz, " + amp_size[", midIdx(k), "]")
+      ),
+      printf(fh, "  is_limited[~a] = ~a ~%", k-1, chg),
+      printf(fh, "    > 1.0e-12*(fabs(q_l_local[~a]) + fabs(q_c_local[~a]) + fabs(q_r_local[~a]) ~%", k-1, k-1, k-1),
+      printf(fh, "    + ~a); ~%", siz)
+    ),
     printf(fh, "  // A limited local momentum component drops the higher coefficients of the global ~%"),
     printf(fh, "  // momentum components it projects onto. ~%"),
     printf(fh, "  int is_limited_ux = (is_limited[1] && norm[0] != 0.0) || (is_limited[2] && tau1[0] != 0.0) || (is_limited[3] && tau2[0] != 0.0); ~%"),
     printf(fh, "  int is_limited_uy = (is_limited[1] && norm[1] != 0.0) || (is_limited[2] && tau1[1] != 0.0) || (is_limited[3] && tau2[1] != 0.0); ~%"),
     printf(fh, "  int is_limited_uz = (is_limited[1] && norm[2] != 0.0) || (is_limited[2] && tau1[2] != 0.0) || (is_limited[3] && tau2[2] != 0.0); ~%"),
 
-    printf(fh, "  if (is_limited[0]) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    rho_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_ux) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    rhoux_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_uy) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    rhouy_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_uz) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    rhouz_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    if not isIso then (
-      printf(fh, "  if (is_limited[4]) { ~%"),
-      for j : 1 thru (NC-1-cdim) do (
-        printf(fh, "    energy_c[~a] = 0.0; ~%", j+cdim)
-      ),
-      printf(fh, "  } ~%")
-    )
+    for fl in [["rho", "is_limited[0]"], ["rhoux", "is_limited_ux"], ["rhouy", "is_limited_uy"],
+               ["rhouz", "is_limited_uz"], ["energy", sconcat("is_limited[", numEq-1, "]")]] do
+      if not (isIso and fl[1] = "energy") then
+        for j : 1 thru (NC-1-cdim) do
+          printf(fh, "  ~a_c[~a] = ~a ? 0.0 : ~a_c[~a]; ~%", fl[1], j+cdim, fl[2], fl[1], j+cdim)
   ),
   printf(fh, "} ~%")
 )$
