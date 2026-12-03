@@ -162,13 +162,14 @@ pkpmRemapFluxSlots : [
   ["PKPM_RF_SHARE_EN_OUT", 4, "energy share outside the grid of side s, at EN_OUT + s"],
   ["PKPM_RF_SHARE_EN_TOT", 6, "total energy share of side s, at EN_TOT + s"],
   ["PKPM_RF_SHARE_NUM", 8, "size of share"],
-  ["PKPM_RF_NUM_MOMS", 7, "face-frame moments of the flux: M0, M1, M2 of F, M0 of G, M0 of M0_perp (3)"]
+  ["PKPM_RF_NUM_MOMS", 7, "face-frame moments of the flux: M0, M1, M2 of F, M0 of G, M0 of M0_perp (3)"],
+  ["PKPM_RF_NUM_FLUX_PTS", 24, "flux of the 8 blocks at the 3 Gauss-Legendre points of an interval, [g*8 + c]"]
 ]$
 
-/* The body of the loop over the Gauss-Legendre points of the interval kernel: the blocks of both
-   sides at the point, the flux, its moments and shares, and its projection onto the cell of each
-   side. One call of the flux function, so that it is inlined. */
-pkpmRemapFluxIntervalPoint(fh, dir, n) := block([sd, s, k],
+/* The body of the loop over the Gauss-Legendre points of the flux kernel of an interval: the
+   blocks of both sides at the point, the flux (stored), its moments and shares. One call of the
+   flux function, so that it is inlined. */
+pkpmRemapFluxIntervalFluxPoint(fh, dir) := block([sd, s, k],
   sd : ["l", "r"],
   printf(fh, "    const double wb = mid+ord[g]*half, om = wgt[g]*half; ~%"),
   for s : 1 thru 2 do (
@@ -181,6 +182,7 @@ pkpmRemapFluxIntervalPoint(fh, dir, n) := block([sd, s, k],
       sd[s], sd[s], sd[s], sd[s], sd[s], sd[s]),
   printf(fh, "    } ~%"),
   printf(fh, "    pkpm_harm_conf_flux(~a, X_l, X_r, wb, fc, 1, phi_l, phi_r, sb); ~%", dir - 1),
+  printf(fh, "    double *flux = &flux_pts[8*g]; ~%"),
   printf(fh, "    for (int c = 0; c < 8; ++c) { ~%"),
   printf(fh, "      flux[c] = phi_l[c]+phi_r[c]; ~%"),
   printf(fh, "    } ~%"),
@@ -204,19 +206,7 @@ pkpmRemapFluxIntervalPoint(fh, dir, n) := block([sd, s, k],
     printf(fh, "    share[~a] += mt_~a; ~%", 2 + s - 1, sd[s]),
     printf(fh, "    share[~a] += cell_~a[2]*en_~a; ~%", 4 + s - 1, sd[s], sd[s]),
     printf(fh, "    share[~a] += en_~a; ~%", 6 + s - 1, sd[s])
-  ),
-  for s : 1 thru 2 do (
-    printf(fh, "    const double wt_~a = om*cell_~a[1]; ~%", sd[s], sd[s]),
-    printf(fh, "    const double t0_~a = ~a*wt_~a, t1_~a = ~a*wt_~a*eta_~a, t2_~a = ~a*wt_~a*leg2_~a; ~%",
-      sd[s], float(n[1]), sd[s], sd[s], float(n[2]), sd[s], sd[s], sd[s], float(n[3]), sd[s], sd[s])
-  ),
-  printf(fh, "    for (int c = 0; c < 8; ++c) { ~%"),
-  for s : 1 thru 2 do (
-    printf(fh, "      P_~a[c] += t0_~a*flux[c]; ~%", sd[s], sd[s]),
-    printf(fh, "      P_~a[8+c] += t1_~a*flux[c]; ~%", sd[s], sd[s]),
-    printf(fh, "      P_~a[16+c] += t2_~a*flux[c]; ~%", sd[s], sd[s])
-  ),
-  printf(fh, "    } ~%")
+  )
 )$
 
 /* A list of numbers as the C initializer of a double array, each correctly rounded. */
@@ -231,13 +221,82 @@ pkpmRemapFluxCList(lst) := block([str, i],
 pkpmRemapFluxOrds : [-sqrt(3/5), 0, sqrt(3/5)]$
 pkpmRemapFluxWgts : [5/9, 8/9, 5/9]$
 
-calcPKPMRemapFluxInterval(dir, fh, funcNm) := block([n],
-  /* The factors n of the Legendre modes of the velocity basis, phi_m = n_m [1, eta, 3 eta^2 - 1],
-     are printed as the basis constants of the other kernels; the rule correctly rounded, as the
-     tables of gkyl_gauss_quad_data.h. */
+/* The 3-point Gauss-Legendre rule of an interval as C declarations (correctly rounded, as the
+   tables of gkyl_gauss_quad_data.h) and its midpoint and half width. */
+pkpmRemapFluxIntervalRule(fh) := block([],
+  printf(fh, "  // 3-point Gauss-Legendre rule on the interval. ~%"),
+  printf(fh, "  const double ord[3] = ~a; ~%", pkpmRemapFluxCList(pkpmRemapFluxOrds)),
+  printf(fh, "  const double wgt[3] = ~a; ~%", pkpmRemapFluxCList(pkpmRemapFluxWgts)),
+  printf(fh, "  const double mid = 0.5*(w_up+w_lo), half = 0.5*(w_up-w_lo); ~%")
+)$
+
+/* Name of the flux kernel of the interval kernel funcNm, and of the projection kernel (the same
+   in every direction, defined in the header). */
+pkpmRemapFluxIntervalFluxName(funcNm) := ssubst("_interval_flux_", "_interval_", funcNm)$
+pkpmRemapFluxIntervalProjName : "pkpm_remap_flux_interval_proj_1v_p2"$
+
+/* The projection kernel of an interval, written into the header as an inline function: the flux
+   at the Gauss-Legendre points of the interval onto the Legendre modes of the velocity cell of one
+   side. The factors n of the Legendre modes of the velocity basis, phi_m = n_m [1, eta,
+   3 eta^2 - 1], are printed as the basis constants of the other kernels. */
+calcPKPMRemapFluxIntervalProj(fh) := block([n],
   n : [1/sqrt(2), sqrt(3/2), sqrt(5/2)/2],
+  printf(fh, "// Projection of the flux of an interval onto the velocity cell of one side. ~%"),
+  printf(fh, "//   w_lo/w_up: Ends of the interval in the face-frame label. ~%"),
+  printf(fh, "//   cell:      Velocity cell of the side on the interval (PKPM_RF_CELL_*). ~%"),
+  printf(fh, "//   flux_pts:  Flux of the 8 blocks at the 3 Gauss-Legendre points of the interval, ~%"),
+  printf(fh, "//              flux_pts[g*8 + c] (pkpm_remap_flux_interval_flux_*). ~%"),
+  printf(fh, "//   P:         Accumulated projection of the flux onto the Legendre modes of the cell, ~%"),
+  printf(fh, "//              face frame: P[m*8 + c]. ~%"),
+  printf(fh, "GKYL_CU_DH static inline void ~a(double w_lo, double w_up, const double *cell, const double *flux_pts, double* GKYL_RESTRICT P) ~%{ ~%",
+    pkpmRemapFluxIntervalProjName),
+  pkpmRemapFluxIntervalRule(fh),
+  printf(fh, "  for (int g = 0; g < 3; ++g) { ~%"),
+  printf(fh, "    const double wb = mid+ord[g]*half, om = wgt[g]*half; ~%"),
+  printf(fh, "    const double eta = cell[0]+cell[1]*wb, leg2 = 3.0*eta*eta-1.0; ~%"),
+  printf(fh, "    const double wt = om*cell[1]; ~%"),
+  printf(fh, "    const double t0 = ~a*wt, t1 = ~a*wt*eta, t2 = ~a*wt*leg2; ~%",
+    float(n[1]), float(n[2]), float(n[3])),
+  printf(fh, "    const double *flux = &flux_pts[8*g]; ~%"),
+  printf(fh, "    for (int c = 0; c < 8; ++c) { ~%"),
+  printf(fh, "      P[c] += t0*flux[c]; ~%"),
+  printf(fh, "      P[8+c] += t1*flux[c]; ~%"),
+  printf(fh, "      P[16+c] += t2*flux[c]; ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%")
+)$
+
+/* The interval kernels of a direction, in one file: the flux kernel (the flux at the
+   Gauss-Legendre points of the interval, its moments and its shares) and the interval kernel,
+   which is the flux kernel followed by the projection onto the cell of each side. A caller that
+   owns one of the two cells only (a device thread) calls the flux kernel once per interval and
+   the projection kernel for its own cell. */
+calcPKPMRemapFluxInterval(dir, fh, funcNm) := block([fluxNm],
+  fluxNm : pkpmRemapFluxIntervalFluxName(funcNm),
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
   printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *fc, double w_lo, double w_up,
+  const double *side_l, const double *side_r, const double *cell_l, const double *cell_r,
+  const double *Y_l, const double *Y_r, double* GKYL_RESTRICT flux_pts,
+  double* GKYL_RESTRICT mom, double* GKYL_RESTRICT share) ~%{ ~%", fluxNm),
+  printf(fh, "  // fc:          Face coefficients of the flux at the transverse node (PKPM_FC_*, stride 1). ~%"),
+  printf(fh, "  // w_lo/w_up:   Ends of the interval in the face-frame label. ~%"),
+  printf(fh, "  // side_l/r:    Map of the left/right side to the face frame (PKPM_RF_SIDE_*). ~%"),
+  printf(fh, "  // cell_l/r:    Velocity cell of the left/right side on the interval (PKPM_RF_CELL_*). ~%"),
+  printf(fh, "  // Y_l/Y_r:     Blocks of the left/right side in the face frame, Legendre coefficients in the ~%"),
+  printf(fh, "  //              cell coordinate of the side: Y[m*8 + c] of [1, eta, 3 eta^2 - 1]. ~%"),
+  printf(fh, "  // flux_pts:    Output flux of the 8 blocks at the 3 Gauss-Legendre points of the interval, ~%"),
+  printf(fh, "  //              flux_pts[g*8 + c] (PKPM_RF_NUM_FLUX_PTS values). ~%"),
+  printf(fh, "  // mom:         Accumulated face-frame moments of the flux (PKPM_RF_NUM_MOMS). ~%"),
+  printf(fh, "  // share:       Accumulated shares of the flux for the blend (PKPM_RF_SHARE_*). ~%"),
+  pkpmRemapFluxIntervalRule(fh),
+  printf(fh, "  double X_l[8], X_r[8], phi_l[8], phi_r[8], sb[2]; ~%"),
+  printf(fh, "  for (int g = 0; g < 3; ++g) { ~%"),
+  pkpmRemapFluxIntervalFluxPoint(fh, dir),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%~%"),
+
   printf(fh, "GKYL_CU_DH void ~a(const double *fc, double w_lo, double w_up,
   const double *side_l, const double *side_r, const double *cell_l, const double *cell_r,
   const double *Y_l, const double *Y_r, double* GKYL_RESTRICT P_l, double* GKYL_RESTRICT P_r,
@@ -252,14 +311,10 @@ calcPKPMRemapFluxInterval(dir, fh, funcNm) := block([n],
   printf(fh, "  //              left/right side, face frame: P[m*8 + c]. ~%"),
   printf(fh, "  // mom:         Accumulated face-frame moments of the flux (PKPM_RF_NUM_MOMS). ~%"),
   printf(fh, "  // share:       Accumulated shares of the flux for the blend (PKPM_RF_SHARE_*). ~%"),
-  printf(fh, "  // 3-point Gauss-Legendre rule on the interval. ~%"),
-  printf(fh, "  const double ord[3] = ~a; ~%", pkpmRemapFluxCList(pkpmRemapFluxOrds)),
-  printf(fh, "  const double wgt[3] = ~a; ~%", pkpmRemapFluxCList(pkpmRemapFluxWgts)),
-  printf(fh, "  const double mid = 0.5*(w_up+w_lo), half = 0.5*(w_up-w_lo); ~%"),
-  printf(fh, "  double X_l[8], X_r[8], phi_l[8], phi_r[8], flux[8], sb[2]; ~%"),
-  printf(fh, "  for (int g = 0; g < 3; ++g) { ~%"),
-  pkpmRemapFluxIntervalPoint(fh, dir, n),
-  printf(fh, "  } ~%"),
+  printf(fh, "  double flux_pts[PKPM_RF_NUM_FLUX_PTS]; ~%"),
+  printf(fh, "  ~a(fc, w_lo, w_up, side_l, side_r, cell_l, cell_r, Y_l, Y_r, flux_pts, mom, share); ~%", fluxNm),
+  printf(fh, "  ~a(w_lo, w_up, cell_l, flux_pts, P_l); ~%", pkpmRemapFluxIntervalProjName),
+  printf(fh, "  ~a(w_lo, w_up, cell_r, flux_pts, P_r); ~%", pkpmRemapFluxIntervalProjName),
   printf(fh, "} ~%")
 )$
 
