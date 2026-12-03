@@ -9,10 +9,10 @@ load("vlasov/canonical_pb/canonical-pb-kernel-lists.mac")$
 load("util_maxima/kernel-declarations.mac")$
 
 /* Return type and arguments of each kernel family. */
-fluidSurfArgs : ["const double *w", "const double *dxv", "const double *phi", "const double *alpha_surf_l",
-  "const double *alpha_surf_r", "const double *sgn_alpha_surf_l", "const double *sgn_alpha_surf_r",
-  "const int *const_sgn_alpha_l", "const int *const_sgn_alpha_r", "const double *fl", "const double *fc",
-  "const double *fr", "double* GKYL_RESTRICT out"]$
+fluidFluxSurfArgs : ["const double *alpha_surf", "const double *sgn_alpha_surf", "const int *const_sgn_alpha",
+  "const double *fl", "const double *fc", "double* GKYL_RESTRICT flux"]$
+fluidSurfArgs : ["const double *w", "const double *dxv", "const double *alpha_surf_l", "const double *alpha_surf_r",
+  "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]$
 fluidVolArgs : ["const double *w", "const double *dxv", "const double *phi", "const double *fin", "double* GKYL_RESTRICT out"]$
 fluidSourceArgs : ["const double *dxv", "double alpha", "const double *phi", "const double *n0",
   "const double *adiabatic_coupling_phi_n", "double* GKYL_RESTRICT out"]$
@@ -27,6 +27,8 @@ canonicalPbSignatures : [
     "double* GKYL_RESTRICT adiabatic_coupling_phi_n"]]],
   ["alpha_surf", ["int", fluidAlphaArgs]],
   ["alpha_edge_surf", ["int", fluidAlphaArgs]],
+  ["flux_surf", ["void", fluidFluxSurfArgs]],
+  ["two_fluid_flux_surf", ["void", fluidFluxSurfArgs]],
   ["surf", ["double", fluidSurfArgs]],
   ["two_fluid_surf", ["double", fluidSurfArgs]],
   ["m1i_contra_to_cov", ["void", ["const double *h_ij", "const double *v_j", "const double *nv_i",

@@ -6,9 +6,10 @@
      that the fluid-variables updater recovers at the same nodes. Every term of the flux is a
      product of two p = 1 factors, so this equals the exactly integrated volume term of the p = 1
      interpolants of the node values; it also returns the CFL frequency from the nodal |lambda+-|;
-   - the surface terms, with the numerical flux of the Riemann solver of the wave equation object
-     (sr_euler_numerical_flux of gkyl_wv_sr_euler_priv.h: each face state recovered once) at the
-     surface Gauss-Legendre nodes, as the Euler surface kernels;
+   - the surface terms as two kernels, as the Euler surface kernels: the numerical flux of one
+     interface, that of the Riemann solver of the wave equation object (sr_euler_numerical_flux of
+     gkyl_wv_sr_euler_priv.h: each face state recovered once) at the surface Gauss-Legendre nodes,
+     and the increments of a cell from the stored fluxes of its two faces;
    - the vertex positivity limiter of D and q (Zhang & Shu 2010 with the admissible set of Wu &
      Tang 2015): the D slopes are scaled so that D_v >= eps D_avg at the vertices, then all slopes
      so that q(U_v) >= eps q_avg, with q = tau - |S|^2/(D + sqrt(D^2 + |S|^2)) concave. Vertex
@@ -102,11 +103,14 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun) := block(
   printf(fh, "} ~%")
 )$
 
-/* Surface term in direction dir: sr_euler_surf<x,y,z>_<c>x_<basis>_p1 with the arguments of the
-   Euler surface kernels. */
-calcSrEulerSurf(dir, fh, funcNm, cdim, basisFun) := block(
-  [varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf, basisStr, evalStr, fluxl_e, fluxr_e, incr_l,
-   incr_r, k, m, i, s, lhsNm],
+/* Numerical flux of one interface in direction dir:
+   sr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(wv_eqn, geom, fluid_l, fluid_r, flux), the surface
+   expansion of the flux of the Riemann solver of the wave equation object at the surface
+   Gauss-Legendre nodes, with the arguments and the layout of the Euler interface-flux kernels
+   (euler_flux_surf, fluid-euler-surf.mac). The updater that loops over the faces
+   (gkyl_dg_fluid_conf_flux_surf) calls it once per interface and stores the result. */
+calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun) := block(
+  [varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf, basisStr, evalStr, k, i, s],
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis(basisFun, cdim, 1),
@@ -128,96 +132,121 @@ calcSrEulerSurf(dir, fh, funcNm, cdim, basisFun) := block(
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_surfx~a_eval_quad.h> ~%", basisFun, cdim, dir),
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
   ),
-  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
-  printf(fh, "  const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom_l, ~%"),
-  printf(fh, "  const struct gkyl_wave_cell_geom *geom_r, const double *fluid_l, const double *fluid_c, ~%"),
-  printf(fh, "  const double *fluid_r, double* GKYL_RESTRICT out) ~%{ ~%"),
-  printf(fh, "  // w[NDIM]:      Cell-center coordinates.~%"),
-  printf(fh, "  // dxv[NDIM]:    Cell spacing (computational).~%"),
-  printf(fh, "  // jacob_pos:    Position-map Jacobian per configuration direction of the cell (cdim blocks of~%"),
-  printf(fh, "  //               2 equal entries): its physical size in direction d is J_d dxv[d].~%"),
-  printf(fh, "  // wv_eqn:       SR Euler wave equation: the Riemann solver for the flux at the interfaces.~%"),
-  printf(fh, "  // geom_l:       Geometry for the left surface update.~%"),
-  printf(fh, "  // geom_r:       Geometry for the right surface update.~%"),
-  printf(fh, "  // fluid_l/c/r:  [D, S_x, S_y, S_z, tau], Fluid input state vector in left/center/right cells.~%"),
-  printf(fh, "  // out:          Incremented output.~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, ~%", funcNm),
+  printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  printf(fh, "  // wv_eqn:     SR Euler wave equation: the Riemann solver for the flux at the interface.~%"),
+  printf(fh, "  // geom:       Geometry of the interface (the lower face of the right cell).~%"),
+  printf(fh, "  // fluid_l/r:  [D, S_x, S_y, S_z, tau], Fluid state in the cells left/right of the interface.~%"),
+  printf(fh, "  // flux:       Output surface expansion of the numerical flux, along the coordinate~%"),
+  printf(fh, "  //             direction ([F_D, F_Sx, F_Sy, F_Sz, F_tau], ~a modes each).~%", NSurf),
   printf(fh, "~%"),
-  printf(fh, "  const double dx1 = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dir-1, 2*(dir-1)),
-  printf(fh, "~%"),
-  for s in ["l", "c", "r"] do (
+  for s in ["l", "r"] do (
     for k : 1 thru 5 do
       printf(fh, "  const double *~a_~a = &fluid_~a[~a]; ~%", srFlds[k], s, s, (k-1)*NC),
     printf(fh, "~%")
   ),
-  for k : 1 thru 5 do
-    printf(fh, "  double *out~a = &out[~a]; ~%", srFlds[k], (k-1)*NC),
-  printf(fh, "~%"),
 
-  for s in ["lr", "cl", "cr", "rl"] do (
-    printf(fh, "  double q_~a[5] = {0.0}; ~%", s),
-    printf(fh, "  double q_~a_local[5] = {0.0}; ~%", s)
-  ),
+  /* One row per quadrature point. */
   for s in ["l", "r"] do (
-    printf(fh, "  double fhat_~a_local[5] = {0.0}; ~%", s),
-    printf(fh, "  double fhat_~a[5] = {0.0}; ~%", s),
-    printf(fh, "  double lenr_~a = geom_~a->lenr[~a]; ~%", s, s, dir-1)
+    printf(fh, "  double q_~a[~a][5] = {{0.0}}; ~%", s, numNodes),
+    printf(fh, "  double q_~a_local[~a][5] = {{0.0}}; ~%", s, numNodes)
   ),
-  for k : 1 thru 5 do (
-    for s in ["l", "r"] do (
-      if cdim > 1 then printf(fh, "  double flux_~a_quad_~a[~a] = {0.0}; ~%", srFlds[k], s, numNodes),
-      printf(fh, "  double flux_~a_~a[~a] = {0.0}; ~%", srFlds[k], s, NSurf)
-    )
+  printf(fh, "  double fhat_local[~a][5] = {{0.0}}; ~%", numNodes),
+  printf(fh, "  double fhat[~a][5] = {{0.0}}; ~%", numNodes),
+  printf(fh, "  double lenr = geom->lenr[~a]; ~%", dir-1),
+  if cdim > 1 then (
+    for k : 1 thru 5 do printf(fh, "  double flux_~a_quad[~a] = {0.0}; ~%", srFlds[k], numNodes)
   ),
   printf(fh, "~%"),
 
+  /* The Riemann problems of the points are independent; every stage is written for all the
+     points before the next stage, as in the Euler flux kernels (fluid-euler-surf.mac), so that
+     their chains of divisions and square roots run side by side in an out-of-order processor. */
+
+  /* Stage 1: states at the quadrature points, q_l (left cell, its upper edge) and q_r (right
+     cell, its lower edge), rotated to the frame of the interface. */
   for i : 1 thru numNodes do (
-    /* States at the quadrature point: lr (left cell, its right edge) and cl (center cell, its left
-       edge) at the left interface, cr and rl at the right interface. */
-    for s in [["lr", "l", "r", 1], ["cl", "c", "l", -1], ["cr", "c", "r", 1], ["rl", "r", "l", -1]] do (
+    for s in [["l", 1, "r"], ["r", -1, "l"]] do (
       for k : 1 thru 5 do (
         if cdim = 1 then (
-          evalStr : string(float(expand(subst(cv=s[4], doExpand1(eval_string(sconcat(srFlds[k], "_", s[2])), bC)))))
+          evalStr : string(float(expand(subst(cv=s[2], doExpand1(eval_string(sconcat(srFlds[k], "_", s[1])), bC)))))
         ) else (
-          evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", srFlds[k], "_", s[2], ")")
+          evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", srFlds[k], "_", s[1], ")")
         ),
-        printf(fh, "  q_~a[~a] = ~a; ~%", s[1], k-1, evalStr)
+        printf(fh, "  q_~a[~a][~a] = ~a; ~%", s[1], i-1, k-1, evalStr)
       )
     ),
+    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_l[~a], q_l_local[~a]); ~%", dir-1, dir-1, dir-1, i-1, i-1),
+    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_r[~a], q_r_local[~a]); ~%", dir-1, dir-1, dir-1, i-1, i-1),
     printf(fh, "~%"),
-    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_l->tau1[~a], geom_l->tau2[~a], geom_l->norm[~a], q_lr, q_lr_local); ~%", dir-1, dir-1, dir-1),
-    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_l->tau1[~a], geom_l->tau2[~a], geom_l->norm[~a], q_cl, q_cl_local); ~%", dir-1, dir-1, dir-1),
-    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_r->tau1[~a], geom_r->tau2[~a], geom_r->norm[~a], q_cr, q_cr_local); ~%", dir-1, dir-1, dir-1),
-    printf(fh, "  sr_euler_rot_to_local(wv_eqn, geom_r->tau1[~a], geom_r->tau2[~a], geom_r->norm[~a], q_rl, q_rl_local); ~%", dir-1, dir-1, dir-1),
-    printf(fh, "~%"),
-    /* Numerical flux F(q_l) + amdq in the frame of each interface, scaled by its face length ratio. */
-    printf(fh, "  sr_euler_numerical_flux(wv_eqn, q_lr_local, q_cl_local, fhat_l_local); ~%"),
-    printf(fh, "  sr_euler_numerical_flux(wv_eqn, q_cr_local, q_rl_local, fhat_r_local); ~%"),
+    flush_output(fh)
+  ),
+
+  /* Stage 2: numerical flux F(q_l) + amdq in the frame of the interface. */
+  for i : 1 thru numNodes do (
+    printf(fh, "  sr_euler_numerical_flux(wv_eqn, q_l_local[~a], q_r_local[~a], fhat_local[~a]); ~%", i-1, i-1, i-1)
+  ),
+  printf(fh, "~%"),
+
+  /* Stage 3: scaled by the face length ratio and rotated back to the global frame. */
+  for i : 1 thru numNodes do (
     printf(fh, "  for (int i = 0; i < 5; ++i) { ~%"),
-    printf(fh, "    fhat_l_local[i] *= lenr_l; ~%"),
-    printf(fh, "    fhat_r_local[i] *= lenr_r; ~%"),
+    printf(fh, "    fhat_local[~a][i] *= lenr; ~%", i-1),
     printf(fh, "  } ~%"),
-    printf(fh, "  sr_euler_rot_to_global(wv_eqn, geom_l->tau1[~a], geom_l->tau2[~a], geom_l->norm[~a], fhat_l_local, fhat_l); ~%", dir-1, dir-1, dir-1),
-    printf(fh, "  sr_euler_rot_to_global(wv_eqn, geom_r->tau1[~a], geom_r->tau2[~a], geom_r->norm[~a], fhat_r_local, fhat_r); ~%", dir-1, dir-1, dir-1),
+    printf(fh, "  sr_euler_rot_to_global(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local[~a], fhat[~a]); ~%", dir-1, dir-1, dir-1, i-1, i-1),
     for k : 1 thru 5 do (
-      if cdim = 1 then (
-        printf(fh, "  flux_~a_l[0] = fhat_l[~a]; ~%", srFlds[k], k-1),
-        printf(fh, "  flux_~a_r[0] = fhat_r[~a]; ~%", srFlds[k], k-1)
-      ) else (
-        printf(fh, "  flux_~a_quad_l[~a] = fhat_l[~a]; ~%", srFlds[k], i-1, k-1),
-        printf(fh, "  flux_~a_quad_r[~a] = fhat_r[~a]; ~%", srFlds[k], i-1, k-1)
-      )
+      if cdim = 1 then
+        printf(fh, "  flux[~a] = fhat[~a][~a]; ~%", k-1, i-1, k-1)
+      else
+        printf(fh, "  flux_~a_quad[~a] = fhat[~a][~a]; ~%", srFlds[k], i-1, i-1, k-1)
     ),
     printf(fh, "~%"),
     flush_output(fh)
   ),
 
   if cdim > 1 then (
-    for k : 1 thru 5 do (
-      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad_l, flux_~a_l); ~%", basisStr, srFlds[k], srFlds[k]),
-      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad_r, flux_~a_r); ~%", basisStr, srFlds[k], srFlds[k])
-    ),
+    for k : 1 thru 5 do
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad, &flux[~a]); ~%", basisStr, srFlds[k], (k-1)*NSurf),
     printf(fh, "~%")
   ),
+  printf(fh, "} ~%")
+)$
+
+/* Surface term in direction dir: sr_euler_surf<x,y,z>_<c>x_<basis>_p1 with the arguments of the
+   Euler surface kernels: the increments of a cell from the stored fluxes of its lower face
+   (flux_l) and its upper face (flux_r). */
+calcSrEulerSurf(dir, fh, funcNm, cdim, basisFun) := block(
+  [varsC, bC, NC, cv, surfVars, bSurf, NSurf, fluxl_e, fluxr_e, incr_l, incr_r, k, m, s, lhsNm],
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  cv : varsC[dir],
+  surfVars : delete(cv, varsC),
+  if cdim = 1 then bSurf : [1] else bSurf : basisFromVars(basisFun, surfVars, 1),
+  NSurf : length(bSurf),
+
+  printf(fh, "#include <gkyl_sr_euler_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
+  printf(fh, "  const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out) ~%{ ~%"),
+  printf(fh, "  // w[NDIM]:      Cell-center coordinates.~%"),
+  printf(fh, "  // dxv[NDIM]:    Cell spacing (computational).~%"),
+  printf(fh, "  // jacob_pos:    Position-map Jacobian per configuration direction of the cell (cdim blocks of~%"),
+  printf(fh, "  //               2 equal entries): its physical size in direction d is J_d dxv[d].~%"),
+  printf(fh, "  // flux_l/r:     Surface expansions of the numerical flux through the lower/upper face of the~%"),
+  printf(fh, "  //               cell ([F_D, F_Sx, F_Sy, F_Sz, F_tau], ~a modes each).~%", NSurf),
+  printf(fh, "  // out:          Incremented output.~%"),
+  printf(fh, "~%"),
+  printf(fh, "  const double dx1 = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dir-1, 2*(dir-1)),
+  printf(fh, "~%"),
+  for s in ["l", "r"] do (
+    for k : 1 thru 5 do
+      printf(fh, "  const double *flux_~a_~a = &flux_~a[~a]; ~%", srFlds[k], s, s, (k-1)*NSurf),
+    printf(fh, "~%")
+  ),
+  for k : 1 thru 5 do
+    printf(fh, "  double *out~a = &out[~a]; ~%", srFlds[k], (k-1)*NC),
+  printf(fh, "~%"),
 
   for m : 1 thru 5 do (
     fluxl_e : doExpand1(eval_string(sconcat("flux_", srFlds[m], "_l")), bSurf),

@@ -79,14 +79,15 @@ fluidAlphaSurfKernels() := block([out, cs, b, c, p, dir, fam, clab],
   out
 )$
 
-/* Surface terms of the one- and two-fluid systems. */
+/* Surface terms of the one- and two-fluid systems: the upwind flux of an interface and the
+   surface increments of a cell from the stored fluxes of its two faces. */
 fluidSurfKernels() := block([out, cs, b, c, p, dir, fam, clab],
   out : [],
   clab : ["x", "y", "z"],
   for cs in fluidConfSpaces() do (
     [b, c, p] : cs,
     for dir : 1 thru c do
-      for fam in ["surf", "two_fluid_surf"] do
+      for fam in ["flux_surf", "two_fluid_flux_surf", "surf", "two_fluid_surf"] do
         out : endcons([fam, fluidName(sconcat("canonical_pb_", fam), clab[dir], c, b, p), dir, c, b, p], out)
   ),
   out

@@ -1,6 +1,6 @@
 /*
-  Generate the surface kernels for a canonical-pb fluid system such as
-  incompressible Euler or Hasegawa-Wakatani.
+  Generate the surface kernels (interface flux and surface increments) for a
+  canonical-pb fluid system such as incompressible Euler or Hasegawa-Wakatani.
   Assumes surface alpha pre-computed so kernels are agnostic to different
   forms of canonical-pb for fluid systems.
 
@@ -19,13 +19,21 @@ for k in fluidSurfKernels() do block([fam, name, dir, cdim, basisFun, polyOrder,
   [fam, name, dir, cdim, basisFun, polyOrder] : k,
   disp(name),
   fh : openw(sconcat("~/max-out/", name, ".c")),
-  if (fam = "surf") then (
+  if (fam = "flux_surf") then (
     includeSurfHeaders(fh, basisFun, cdim, polyOrder, dir),
-    calcFluidCanonicalPBSurfUpdateInDir(dir, fh, name, cdim, basisFun, polyOrder)
+    calcFluidCanonicalPBFluxSurfInDir(dir, fh, name, cdim, basisFun, polyOrder, 1)
+  )
+  elseif (fam = "two_fluid_flux_surf") then (
+    includeSurfHeaders(fh, basisFun, cdim, polyOrder, dir),
+    calcFluidCanonicalPBFluxSurfInDir(dir, fh, name, cdim, basisFun, polyOrder, 2)
+  )
+  elseif (fam = "surf") then (
+    printf(fh, "#include <gkyl_canonical_fluid_kernels.h>~%"),
+    calcFluidCanonicalPBSurfUpdateInDir(dir, fh, name, cdim, basisFun, polyOrder, 1)
   )
   elseif (fam = "two_fluid_surf") then (
-    includeSurfHeaders(fh, basisFun, cdim, polyOrder, dir),
-    calcTwoFluidCanonicalPBSurfUpdateInDir(dir, fh, name, cdim, basisFun, polyOrder)
+    printf(fh, "#include <gkyl_canonical_fluid_kernels.h>~%"),
+    calcFluidCanonicalPBSurfUpdateInDir(dir, fh, name, cdim, basisFun, polyOrder, 2)
   )
   else error("ms-fluid-canonical-pb-surf: unknown kernel family ", fam),
   close(fh)

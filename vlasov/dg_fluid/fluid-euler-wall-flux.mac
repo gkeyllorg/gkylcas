@@ -1,0 +1,129 @@
+/* This script generates the kernels of the absorbing-wall boundary flux of Euler's equations
+   (isIso = false) and of the isothermal Euler equations (isIso = true).
+
+   An absorbing wall takes every particle that reaches it and returns none. Its flux is that of
+   the particles of the local Maxwellian (the density, flow and temperature of the fluid in the
+   cell next to the wall) that move toward the wall: the half-range moments of the Maxwellian
+   (euler_wall_flux and iso_euler_wall_flux of the kernel headers). It is a function of the
+   state of the boundary cell alone and reads no ghost cell, as the kinetic flux of a PKPM or a
+   kinetic species against the empty ghost cells of an absorbing wall.
+
+   One kernel per direction, euler_wall_flux: the surface expansion of the wall flux on the wall
+   face of the boundary cell, from its values at the polyOrder+1 Gauss-Legendre points per
+   surface direction (the quadrature points of the surface kernels), in the layout of
+   euler_flux_surf (fluid-euler-surf.mac). The updater that loops over the faces
+   (gkyl_dg_fluid_conf_flux_surf) stores it as the flux of the wall face, so the surface kernel of
+   the boundary cell (euler_surf) needs no boundary version, and the wall losses of the species
+   are the integral of the stored flux.
+*/
+
+load("core/modal-basis.mac");
+load("util_maxima/out-scripts.mac");
+load(stringproc)$
+load("core/nodal_operations/nodal_functions.mac")$
+fpprec : 24$
+
+cvars : [x, y, z]$
+
+lhs : [outrho, outrhoux, outrhouy, outrhouz, outenergy]$
+eulerFlds : ["rho", "rhoux", "rhouy", "rhouz", "energy"]$
+
+/* Expression of field fld (a pointer name) at quadrature point i of the face at cv = side (-1 or 1). */
+evalOnFace(fld, cdim, basisFun, polyOrder, bC, cv, dir, i, side) := block([basisStr],
+  if cdim = 1 then
+    string(float(expand(subst(cv=side, doExpand1(eval_string(fld), bC)))))
+  else (
+    basisStr : sconcat(basisFun, "_", cdim, "x", "_p", polyOrder),
+    sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", if side = -1 then "l" else "r", "(", fld, ")")
+  )
+)$
+
+/* Wall flux on the wall face of the boundary cell (edge = -1: its lower face, edge = 1: its upper face). */
+calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
+  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,basisStr,numNodes,numEq,rotLocal,rotGlobal,wallFn,k,i,side],
+
+  numEq : if isIso then 4 else 5,
+  rotLocal : if isIso then "iso_euler_rot_to_local" else "rot_to_local",
+  rotGlobal : if isIso then "iso_euler_rot_to_global" else "rot_to_global",
+  wallFn : if isIso then "iso_euler_wall_flux(vt" else "euler_wall_flux(gas_gamma",
+
+  kill(varsC, bC),
+  [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+  cv : varsC[dir],
+  surfVars : delete(cv,varsC),
+  if cdim = 1 then (
+    bSurf : [1],
+    numNodes : 1
+  ) else (
+    bSurf : basisFromVars(basisFun,surfVars,polyOrder),
+    numNodes : length(gaussOrd(polyOrder+1, cdim-1))
+  ),
+  NSurf : length(bSurf),
+  basisStr : sconcat(basisFun, "_", cdim, "x", "_p", polyOrder),
+
+  printf(fh, "GKYL_CU_DH void ~a~a_~ax_~a_p~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
+    const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall) ~%{ ~%", funcNm, cvars[dir], cdim, basisFun, polyOrder),
+  printf(fh, "  // wv_eqn:     Wave equation (its adiabatic index or thermal speed).~%"),
+  printf(fh, "  // geom:       Geometry of the wall face.~%"),
+  printf(fh, "  // edge:       -1 if the wall is the lower face of the boundary cell, +1 if its upper face.~%"),
+  if isIso then
+    printf(fh, "  // fluid_skin: [rho, rho ux, rho uy, rho uz], Fluid state of the boundary cell.~%")
+  else
+    printf(fh, "  // fluid_skin: [rho, rho ux, rho uy, rho uz, energy], Fluid state of the boundary cell.~%"),
+  printf(fh, "  // flux_wall:  Output surface expansion of the flux through the wall, along the coordinate~%"),
+  printf(fh, "  //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz~a], ~a modes each).~%", if isIso then "" else ", F_energy", NSurf),
+  printf(fh, "~%"),
+  if isIso then
+    printf(fh, "  const double vt = container_of(wv_eqn, struct wv_iso_euler, eqn)->vt; ~%")
+  else
+    printf(fh, "  const double gas_gamma = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma; ~%"),
+  printf(fh, "  const double sgn = edge; ~%"),
+  printf(fh, "~%"),
+  for k : 1 thru numEq do (
+    printf(fh, "  const double *~a_skin = &fluid_skin[~a]; ~%", eulerFlds[k], (k-1)*NC)
+  ),
+  printf(fh, "~%"),
+  printf(fh, "  double q[~a] = {0.0}; ~%", numEq),
+  printf(fh, "  double q_local[~a] = {0.0}; ~%", numEq),
+  printf(fh, "  double fhat_local[~a] = {0.0}; ~%", numEq),
+  printf(fh, "  double fhat[~a] = {0.0}; ~%", numEq),
+  if cdim > 1 then (
+    for k : 1 thru numEq do (
+      printf(fh, "  double flux_~a_quad[~a] = {0.0}; ~%", eulerFlds[k], numNodes)
+    )
+  ),
+  printf(fh, "~%"),
+
+  for i : 1 thru numNodes do (
+    /* State of the boundary cell at the quadrature point of its wall face. */
+    printf(fh, "  if (edge == -1) { ~%"),
+    for k : 1 thru numEq do (
+      printf(fh, "    q[~a] = ~a; ~%", k-1, evalOnFace(sconcat(eulerFlds[k], "_skin"), cdim, basisFun, polyOrder, bC, cv, dir, i, -1))
+    ),
+    printf(fh, "  } else { ~%"),
+    for k : 1 thru numEq do (
+      printf(fh, "    q[~a] = ~a; ~%", k-1, evalOnFace(sconcat(eulerFlds[k], "_skin"), cdim, basisFun, polyOrder, bC, cv, dir, i, 1))
+    ),
+    printf(fh, "  } ~%"),
+    printf(fh, "  ~a(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q, q_local); ~%", rotLocal, dir-1, dir-1, dir-1),
+    printf(fh, "  ~a, sgn, q_local, fhat_local); ~%", wallFn),
+    printf(fh, "  ~a(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local, fhat); ~%", rotGlobal, dir-1, dir-1, dir-1),
+    for k : 1 thru numEq do (
+      if cdim = 1 then
+        printf(fh, "  flux_wall[~a] = fhat[~a]; ~%", k-1, k-1)
+      else
+        printf(fh, "  flux_~a_quad[~a] = fhat[~a]; ~%", eulerFlds[k], i-1, k-1)
+    ),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+
+  if cdim > 1 then (
+    for k : 1 thru numEq do (
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad, &flux_wall[~a]); ~%", basisStr, eulerFlds[k], (k-1)*NSurf)
+    ),
+    printf(fh, "~%")
+  ),
+  printf(fh, "} ~%")
+);

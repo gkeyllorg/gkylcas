@@ -2,7 +2,7 @@
    generating driver. iso selects the isothermal kernels.
      eulerVolKernels(iso)           -> ms-fluid-euler-vol.mac (Euler)
      eulerSurfKernels(iso)          -> ms-fluid-euler-surf.mac (Euler)
-     eulerBoundarySurfKernels(iso)  -> ms-fluid-euler-boundary-surf.mac (both)
+     eulerWallFluxKernels(iso)      -> ms-fluid-euler-wall-flux.mac (both)
      fluidPressureKernels(iso)      -> ms-fluid-vars-pressure.mac (Euler)
      fluidSourceKernels(iso)        -> ms-fluid-vars-source.mac (Euler)
      fluidLimiterKernels(iso)       -> ms-fluid-vars-limiter.mac (Euler)
@@ -11,7 +11,7 @@
      fluidKEKernels()               -> ms-fluid-vars-ke.mac
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
    ms-fluid-iso-euler.mac generates the isothermal kernels of all but
-   eulerBoundarySurfKernels; the flow velocity, kinetic energy and integrated
+   eulerWallFluxKernels; the flow velocity, kinetic energy and integrated
    variables do not read the energy and serve both systems. Each driver
    generates exactly its lists, and ms-fluid-euler-header.mac declares exactly
    them (gkyl_euler_kernels.h and gkyl_iso_euler_kernels.h), so the headers and
@@ -59,10 +59,12 @@ fluidDirKernels(fams, iso) := block([out, cs, dir, fam],
 )$
 
 eulerVolKernels(iso) := fluidCellKernels([["vol", eulerHead("vol", iso)]], iso)$
-eulerSurfKernels(iso) := fluidDirKernels([["surf", eulerHead("surf", iso)]], iso)$
-/* Absorbing wall: the wall flux and the surface increments of the boundary cell. */
-eulerBoundarySurfKernels(iso) := fluidDirKernels([["wall_flux", eulerHead("wall_flux", iso)],
-                                                  ["boundary_surf", eulerHead("boundary_surf", iso)]], iso)$
+/* Surface terms: the numerical flux of an interface and the surface increments of a cell from
+   the stored fluxes of its two faces. */
+eulerSurfKernels(iso) := fluidDirKernels([["flux_surf", eulerHead("flux_surf", iso)],
+                                          ["surf", eulerHead("surf", iso)]], iso)$
+/* Absorbing wall: the flux of a wall face, in the layout of the interface flux. */
+eulerWallFluxKernels(iso) := fluidDirKernels([["wall_flux", eulerHead("wall_flux", iso)]], iso)$
 fluidPressureKernels(iso) := fluidCellKernels([["pressure", fluidVarsHead("pressure", iso)]], iso)$
 fluidSourceKernels(iso) := fluidCellKernels([["source", fluidVarsHead("source", iso)],
                                              ["em_source", fluidVarsHead("em_source", iso)]], iso)$
