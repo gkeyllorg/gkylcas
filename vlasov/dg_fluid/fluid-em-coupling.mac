@@ -28,20 +28,43 @@
    layer and an applied current, and the layer only removes energy. The kernel adds the change of
    the kinetic energy to the fluid energy.
 
-   Direct solve of a node (Wang et al., appendix D, with the layer, a static field and B not
-   normalized, so that B = 0 needs no special case). With h_s = dt (q_s/m_s)/2, u_s = h_s rho_s/eps0,
-   kap = dt phi2, F = eps0 Ebar, R_s the right-hand side of the momentum equation of species s and
-   G that of Ampere's law, each momentum equation is A = v + A x (h_s B) with v = R_s + u_s F, solved
-   by the gyration operator
+   Direct solve of a node (Wang et al., appendix D, with the layer and a static field). With
+   h_s = dt (q_s/m_s)/2, u_s = h_s rho_s/eps0, kap = dt phi2, F = eps0 Ebar, R_s the right-hand side
+   of the momentum equation of species s and G that of Ampere's law, each momentum equation is
+   A = v + A x (h_s B) with v = R_s + u_s F, solved by the gyration operator
      T_s v = (v + h_s^2 B (B.v) - h_s B x v)/(1 + h_s^2 |B|^2),
    and Ampere's law becomes the 3x3 system
-     N F = G - kap sum_s (q_s/m_s) T_s R_s,   N = I + kap sum_s (q_s/m_s) u_s T_s = p I + q B B^T - r [B x],
-     N^-1 v = (p v + r B x v)/(p^2 + r^2 |B|^2) + B (B.v) (r^2 - p q)/((p + q |B|^2)(p^2 + r^2 |B|^2))
+     N F = G - kap sum_s (q_s/m_s) T_s R_s,   N = I + kap sum_s (q_s/m_s) u_s T_s = p I + q B B^T - r [B x]
    (a static field takes no fluid current: kap = 0 in both sums). The momenta are not evaluated as
    T_s (R_s + u_s F): for omega_p dt >> 1 the two terms nearly cancel and the sum loses
    (omega_p dt)^2/4 in relative accuracy. Substituting F and collecting the terms of species s,
      Mbar_s = T_s N^-1 [R_s + u_s G + kap sum_{t != s} (q_t/m_t) T_t (u_t R_s - u_s R_t)],
-   which has no such cancellation. Every denominator is at least 1 for rho_s >= 0.
+   which has no such cancellation. The external field is taken out of R_s here: with
+   R_s = R0_s + u_s F_ext, R0_s = M_s^n + dt/2 rho_s a_s and F_ext = eps0 E_ext,
+     Mbar_s = T_s N^-1 [R0_s + u_s (G + F_ext) + kap sum_{t != s} (q_t/m_t) T_t (u_t R0_s - u_s R0_t)]
+   (E_ext adds to Ebar in the momentum equation, and its terms cancel identically in
+   u_t R_s - u_s R_t). For omega_p dt >> 1 the field of the plasma shields E_ext, and with the
+   impulse u_s F_ext left in R_s the momenta would carry its round-off instead of their own.
+   Ampere's law keeps R_s whole: F = N^-1 [G + F_ext - kap sum_s (q_s/m_s) T_s R0_s] - F_ext
+   would cancel instead where the plasma does not shield a strong external field.
+
+   The solve is done separately for the parts of the vectors along and across B. T_s and N commute
+   with the projection onto B, so with b = B/|B| each vector v = v_par b + v_perp gives
+     along B:   T_s = 1,   N = p + q |B|^2 = 1 + kap sum_s (q_s/m_s) u_s   (the solve without B),
+     across B:  T_s v = (v - h_s B x v)/(1 + h_s^2 |B|^2),   N^-1 v = (p v + r B x v)/(p^2 + r^2 |B|^2).
+   Only R0_s, G and F_ext are projected (v_par = b.v, v_perp = v - v_par b), and the two parts
+   meet again in the results, Mbar_s = Mbar_par b + Mbar_perp and F = F_par b + F_perp. The
+   operators respond differently to the two parts: T_s less across B by
+   (1 + (Omega_s dt)^2/4)^(1/2), N^-1 less along B by up to
+   1 + min(sum_s (omega_ps dt)^2/4, max_s (Omega_s dt)^2/4). Applied to Cartesian vectors
+   (T_s as above, N^-1 v = (p v + r B x v)/(p^2 + r^2 |B|^2) + c B (B.v) or any equivalent form) they
+   amplify the round-off that the larger part of a vector leaves in the components of the smaller
+   one by these ratios, and the error of E and of the momenta grows with the time step (to 1e-8 of
+   the vector for Omega dt >= 1e4 in a dense plasma). With the split the error stays within a few
+   hundred times the change of the exact solution under round-off of the inputs for every
+   omega_p dt and Omega dt tried (to 1e4 and 1e13). At B = 0, b = 0: every vector is across B,
+   where the operators are those without B, and no special case is needed. A static field keeps
+   F = G as it is given. Every denominator is at least 1 for rho_s >= 0.
 
    This file emits the nodal/modal helpers, the layer coefficients and the node solve (header), and
    the kernel of a cell: nodal values, node solve, nodal-to-modal transform. The species loops are
@@ -166,31 +189,31 @@ calcFluidEMCoupling(fh, funcNm, cdim) := block([NC, NN],
   printf(fh, "} ~%")
 )$
 
-/* Direct solve of one node and its two operators (header helpers; see the top of this file). */
+/* Direct solve of one node and its two operators on vectors across B (header helpers; see the
+   top of this file). */
 writeFluidEMCouplingNodeSolve(fh) := block([],
-  printf(fh, "// Gyration operator of a species at a node: the solution A = T v of A = v + A x (h B), ~%"),
-  printf(fh, "// T v = (v + h^2 B (B.v) - h B x v)/(1 + h^2 |B|^2), with w = 1/(1 + h^2 |B|^2). ~%"),
-  printf(fh, "GKYL_CU_DH static inline void fluid_em_coupling_gyro(double h, double w, const double *B, const double *v, double *out) ~%"),
+  printf(fh, "// Gyration operator of a species at a node on a vector across B: the solution A = T v of ~%"),
+  printf(fh, "// A = v + A x (h B) is T v = w (v - h B x v), w = 1/(1 + h^2 |B|^2). Along B, T is the identity. ~%"),
+  printf(fh, "GKYL_CU_DH static inline void fluid_em_coupling_gyro_perp(double h, double w, const double *B, const double *v, double *out) ~%"),
   printf(fh, "{ ~%"),
-  printf(fh, "  const double hBv = h*h*(B[0]*v[0] + B[1]*v[1] + B[2]*v[2]); ~%"),
-  printf(fh, "  out[0] = w*(v[0] + hBv*B[0] - h*(B[1]*v[2] - B[2]*v[1])); ~%"),
-  printf(fh, "  out[1] = w*(v[1] + hBv*B[1] - h*(B[2]*v[0] - B[0]*v[2])); ~%"),
-  printf(fh, "  out[2] = w*(v[2] + hBv*B[2] - h*(B[0]*v[1] - B[1]*v[0])); ~%"),
+  printf(fh, "  out[0] = w*(v[0] - h*(B[1]*v[2] - B[2]*v[1])); ~%"),
+  printf(fh, "  out[1] = w*(v[1] - h*(B[2]*v[0] - B[0]*v[2])); ~%"),
+  printf(fh, "  out[2] = w*(v[2] - h*(B[0]*v[1] - B[1]*v[0])); ~%"),
   printf(fh, "} ~%"),
   printf(fh, " ~%"),
-  printf(fh, "// Inverse of the Ampere operator N = p I + q B B^T - r [B x] of a node: ~%"),
-  printf(fh, "// N^-1 v = d1 (p v + r B x v) + d2 B (B.v), d1 = 1/(p^2 + r^2 |B|^2), d2 = (r^2 - p q) d1/(p + q |B|^2). ~%"),
-  printf(fh, "GKYL_CU_DH static inline void fluid_em_coupling_ampere_inv(double p, double r, double d1, double d2, const double *B, const double *v, double *out) ~%"),
+  printf(fh, "// Inverse of the Ampere operator N = p I + q B B^T - r [B x] of a node on a vector across B: ~%"),
+  printf(fh, "// N^-1 v = pd v + rd B x v, pd = p/(p^2 + r^2 |B|^2), rd = r/(p^2 + r^2 |B|^2). Along B, N^-1 is ~%"),
+  printf(fh, "// 1/(p + q |B|^2). ~%"),
+  printf(fh, "GKYL_CU_DH static inline void fluid_em_coupling_ampere_inv_perp(double pd, double rd, const double *B, const double *v, double *out) ~%"),
   printf(fh, "{ ~%"),
-  printf(fh, "  const double dBv = d2*(B[0]*v[0] + B[1]*v[1] + B[2]*v[2]); ~%"),
-  printf(fh, "  out[0] = d1*(p*v[0] + r*(B[1]*v[2] - B[2]*v[1])) + dBv*B[0]; ~%"),
-  printf(fh, "  out[1] = d1*(p*v[1] + r*(B[2]*v[0] - B[0]*v[2])) + dBv*B[1]; ~%"),
-  printf(fh, "  out[2] = d1*(p*v[2] + r*(B[0]*v[1] - B[1]*v[0])) + dBv*B[2]; ~%"),
+  printf(fh, "  out[0] = pd*v[0] + rd*(B[1]*v[2] - B[2]*v[1]); ~%"),
+  printf(fh, "  out[1] = pd*v[1] + rd*(B[2]*v[0] - B[0]*v[2]); ~%"),
+  printf(fh, "  out[2] = pd*v[2] + rd*(B[0]*v[1] - B[1]*v[0]); ~%"),
   printf(fh, "} ~%"),
   printf(fh, " ~%"),
   printf(fh, "// Locally implicit fluid-Maxwell source solve at one node, solved directly (Wang et al. JCP 2020, ~%"),
-  printf(fh, "// appendix D, with the resistive layer, a static field and B not normalized). The system in the ~%"),
-  printf(fh, "// unknowns [Mbar_s, F = epsilon0 Ebar] is ~%"),
+  printf(fh, "// appendix D, with the resistive layer and a static field). The system in the unknowns ~%"),
+  printf(fh, "// [Mbar_s, F = epsilon0 Ebar] is ~%"),
   printf(fh, "//   Mbar_s - h_s (rho_s F/epsilon0 + Mbar_s x B) = R_s,   h_s = dt qbym_s/2, ~%"),
   printf(fh, "//   F + kap sum_s qbym_s Mbar_s = G,                       kap = dt phi2 (0 in the sum if the field is static), ~%"),
   printf(fh, "// with R_s = M_s^n + dt/2 rho_s (qbym_s E_ext + a_s) and G = epsilon0 phi E^n - dt phi2 J_app. Each ~%"),
@@ -198,10 +221,22 @@ writeFluidEMCouplingNodeSolve(fh) := block([],
   printf(fh, "//   N F = G - kap sum_s qbym_s T_s R_s,   N = I + kap sum_s qbym_s u_s T_s = p I + q B B^T - r [B x], ~%"),
   printf(fh, "//   (p - 1, q, r) = kap sum_s qbym_s u_s (1, h_s^2, h_s)/(1 + h_s^2 |B|^2). ~%"),
   printf(fh, "// The momenta are evaluated as ~%"),
-  printf(fh, "//   Mbar_s = T_s N^-1 [R_s + u_s G + kap sum_{t != s} qbym_t T_t (u_t R_s - u_s R_t)], ~%"),
+  printf(fh, "//   Mbar_s = T_s N^-1 [R0_s + u_s (G + F_ext) + kap sum_{t != s} qbym_t T_t (u_t R0_s - u_s R0_t)], ~%"),
+  printf(fh, "//   R0_s = M_s^n + dt/2 rho_s a_s,   F_ext = epsilon0 E_ext   (R_s = R0_s + u_s F_ext), ~%"),
   printf(fh, "// which is T_s (R_s + u_s F) without its cancellation for omega_p dt >> 1 (there u_s F nearly ~%"),
-  printf(fh, "// cancels R_s, and the sum of the two loses (omega_p dt)^2/4 in relative accuracy). Every ~%"),
-  printf(fh, "// denominator is at least 1 for rho_s >= 0, also at B = 0. ~%"),
+  printf(fh, "// cancels R_s, and the sum of the two loses (omega_p dt)^2/4 in relative accuracy), and with the ~%"),
+  printf(fh, "// external field next to G: its terms cancel identically in u_t R_s - u_s R_t, and for ~%"),
+  printf(fh, "// omega_p dt >> 1 the field of the plasma shields it, so that its impulse u_s F_ext left in R_s ~%"),
+  printf(fh, "// would put its round-off into the momenta. Ampere's law keeps R_s whole. ~%"),
+  printf(fh, "// R0_s, G and F_ext are split into their parts along B, a scalar times b = B/|B|, and across B, and the ~%"),
+  printf(fh, "// two parts are solved separately: along B, T_s is the identity and N is ~%"),
+  printf(fh, "// N_par = p + q |B|^2 = 1 + kap sum_s qbym_s u_s (the solve without B); across B, ~%"),
+  printf(fh, "// T_s v = w_s (v - h_s B x v) and N^-1 v = (p v + r B x v)/(p^2 + r^2 |B|^2). The operators respond ~%"),
+  printf(fh, "// differently to the two parts (N^-1 less along B than across it, by up to ~%"),
+  printf(fh, "// 1 + min(sum_s (omega_ps dt)^2/4, max_s (Omega_s dt)^2/4)), and on Cartesian vectors they would ~%"),
+  printf(fh, "// amplify by that ratio the round-off the larger part of a vector leaves in the smaller one. At ~%"),
+  printf(fh, "// B = 0, b = 0 and every vector is across B, where the operators are those without B. Every ~%"),
+  printf(fh, "// denominator is at least 1 for rho_s >= 0. ~%"),
   printf(fh, "//   rho, accel, M:  density, applied acceleration and momentum at the node, species after species ~%"),
   printf(fh, "//                   (rho[s], accel[3 s + c], M[3 s + c]). ~%"),
   printf(fh, "//   ext_E, B:       external electric field and total magnetic field at the node. ~%"),
@@ -216,42 +251,64 @@ writeFluidEMCouplingNodeSolve(fh) := block([],
   printf(fh, "  const double kap = dt*phi2; ~%"),
   printf(fh, "  const double cpl = is_field_static ? 0.0 : kap; ~%"),
   printf(fh, "  const double B2 = B[0]*B[0] + B[1]*B[1] + B[2]*B[2]; ~%"),
-  printf(fh, "  double p = 1.0, q = 0.0, r = 0.0; ~%"),
-  printf(fh, "  double G[3], V[3], F[3], R[GKYL_MAX_SPECIES][3], h[GKYL_MAX_SPECIES], w[GKYL_MAX_SPECIES], u[GKYL_MAX_SPECIES]; ~%"),
+  printf(fh, "  const double Binv = B2 > 0.0 ? 1.0/sqrt(B2) : 0.0; ~%"),
+  printf(fh, "  const double b[3] = {Binv*B[0], Binv*B[1], Binv*B[2]}; ~%"),
+  printf(fh, "  double p = 1.0, r = 0.0, N_par = 1.0; ~%"),
+  printf(fh, "  double G[3], G_perp[3], V_perp[3], F_perp[3], F_ext_perp[3]; ~%"),
+  printf(fh, "  double R0_par[GKYL_MAX_SPECIES], R0_perp[GKYL_MAX_SPECIES][3]; ~%"),
+  printf(fh, "  double h[GKYL_MAX_SPECIES], w[GKYL_MAX_SPECIES], u[GKYL_MAX_SPECIES]; ~%"),
+  printf(fh, "  for (int c = 0; c < 3; ++c) G[c] = epsilon0*phi*E[c] - kap*app_current[c]; ~%"),
+  printf(fh, "  const double G_par = b[0]*G[0] + b[1]*G[1] + b[2]*G[2]; ~%"),
+  printf(fh, "  const double F_ext_par = epsilon0*(b[0]*ext_E[0] + b[1]*ext_E[1] + b[2]*ext_E[2]); ~%"),
+  printf(fh, "  double V_par = G_par; ~%"),
   printf(fh, "  for (int c = 0; c < 3; ++c) { ~%"),
-  printf(fh, "    G[c] = epsilon0*phi*E[c] - kap*app_current[c]; ~%"),
-  printf(fh, "    V[c] = G[c]; ~%"),
+  printf(fh, "    G_perp[c] = G[c] - G_par*b[c]; ~%"),
+  printf(fh, "    V_perp[c] = G_perp[c]; ~%"),
+  printf(fh, "    F_ext_perp[c] = epsilon0*ext_E[c] - F_ext_par*b[c]; ~%"),
   printf(fh, "  } ~%"),
   printf(fh, "  for (int s = 0; s < num_species; ++s) { ~%"),
-  printf(fh, "    double TR[3]; ~%"),
+  printf(fh, "    double R0[3], R_perp[3], TR[3]; ~%"),
   printf(fh, "    h[s] = 0.5*dt*qbym[s]; ~%"),
   printf(fh, "    w[s] = 1.0/(1.0 + h[s]*h[s]*B2); ~%"),
   printf(fh, "    u[s] = h[s]*rho[s]/epsilon0; ~%"),
-  printf(fh, "    for (int c = 0; c < 3; ++c) R[s][c] = M[3*s + c] + 0.5*dt*rho[s]*(qbym[s]*ext_E[c] + accel[3*s + c]); ~%"),
-  printf(fh, "    fluid_em_coupling_gyro(h[s], w[s], B, R[s], TR); ~%"),
-  printf(fh, "    const double cs = cpl*qbym[s]*u[s]*w[s]; ~%"),
-  printf(fh, "    p += cs; ~%"),
-  printf(fh, "    q += cs*h[s]*h[s]; ~%"),
-  printf(fh, "    r += cs*h[s]; ~%"),
-  printf(fh, "    for (int c = 0; c < 3; ++c) V[c] -= cpl*qbym[s]*TR[c]; ~%"),
+  printf(fh, "    for (int c = 0; c < 3; ++c) R0[c] = M[3*s + c] + 0.5*dt*rho[s]*accel[3*s + c]; ~%"),
+  printf(fh, "    R0_par[s] = b[0]*R0[0] + b[1]*R0[1] + b[2]*R0[2]; ~%"),
+  printf(fh, "    for (int c = 0; c < 3; ++c) { ~%"),
+  printf(fh, "      R0_perp[s][c] = R0[c] - R0_par[s]*b[c]; ~%"),
+  printf(fh, "      R_perp[c] = R0_perp[s][c] + u[s]*F_ext_perp[c]; ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "    fluid_em_coupling_gyro_perp(h[s], w[s], B, R_perp, TR); ~%"),
+  printf(fh, "    const double a = cpl*qbym[s]*u[s]; ~%"),
+  printf(fh, "    N_par += a; ~%"),
+  printf(fh, "    p += a*w[s]; ~%"),
+  printf(fh, "    r += a*w[s]*h[s]; ~%"),
+  printf(fh, "    V_par -= cpl*qbym[s]*(R0_par[s] + u[s]*F_ext_par); ~%"),
+  printf(fh, "    for (int c = 0; c < 3; ++c) V_perp[c] -= cpl*qbym[s]*TR[c]; ~%"),
   printf(fh, "  } ~%"),
-  printf(fh, "  const double d1 = 1.0/(p*p + r*r*B2); ~%"),
-  printf(fh, "  const double d2 = (r*r - p*q)*d1/(p + q*B2); ~%"),
-  printf(fh, "  fluid_em_coupling_ampere_inv(p, r, d1, d2, B, V, F); ~%"),
+  printf(fh, "  const double d1 = 1.0/(p*p + r*r*B2), pd = p*d1, rd = r*d1; ~%"),
+  printf(fh, "  const double F_par = V_par/N_par; ~%"),
+  printf(fh, "  fluid_em_coupling_ampere_inv_perp(pd, rd, B, V_perp, F_perp); ~%"),
   printf(fh, "  const double cEbar = phi/phi2, cE = phi*phi/phi2 - g2; ~%"),
-  printf(fh, "  for (int c = 0; c < 3; ++c) E[c] = cEbar*F[c]/epsilon0 - cE*E[c]; ~%"),
+  printf(fh, "  for (int c = 0; c < 3; ++c) { ~%"),
+  printf(fh, "    // a static field takes no fluid current: F = G as it is given ~%"),
+  printf(fh, "    const double F = is_field_static ? G[c] : F_par*b[c] + F_perp[c]; ~%"),
+  printf(fh, "    E[c] = cEbar*F/epsilon0 - cE*E[c]; ~%"),
+  printf(fh, "  } ~%"),
   printf(fh, "  for (int s = 0; s < num_species; ++s) { ~%"),
-  printf(fh, "    double X[3], D[3], TD[3], Y[3], Mbar[3]; ~%"),
-  printf(fh, "    for (int c = 0; c < 3; ++c) X[c] = R[s][c] + u[s]*G[c]; ~%"),
+  printf(fh, "    double X_perp[3], D[3], TD[3], Y[3], Mbar_perp[3]; ~%"),
+  printf(fh, "    double X_par = R0_par[s] + u[s]*(G_par + F_ext_par); ~%"),
+  printf(fh, "    for (int c = 0; c < 3; ++c) X_perp[c] = R0_perp[s][c] + u[s]*(G_perp[c] + F_ext_perp[c]); ~%"),
   printf(fh, "    for (int t = 0; t < num_species; ++t) { ~%"),
   printf(fh, "      // the term t = s vanishes ~%"),
-  printf(fh, "      for (int c = 0; c < 3; ++c) D[c] = u[t]*R[s][c] - u[s]*R[t][c]; ~%"),
-  printf(fh, "      fluid_em_coupling_gyro(h[t], w[t], B, D, TD); ~%"),
-  printf(fh, "      for (int c = 0; c < 3; ++c) X[c] += cpl*qbym[t]*TD[c]; ~%"),
+  printf(fh, "      X_par += cpl*qbym[t]*(u[t]*R0_par[s] - u[s]*R0_par[t]); ~%"),
+  printf(fh, "      for (int c = 0; c < 3; ++c) D[c] = u[t]*R0_perp[s][c] - u[s]*R0_perp[t][c]; ~%"),
+  printf(fh, "      fluid_em_coupling_gyro_perp(h[t], w[t], B, D, TD); ~%"),
+  printf(fh, "      for (int c = 0; c < 3; ++c) X_perp[c] += cpl*qbym[t]*TD[c]; ~%"),
   printf(fh, "    } ~%"),
-  printf(fh, "    fluid_em_coupling_ampere_inv(p, r, d1, d2, B, X, Y); ~%"),
-  printf(fh, "    fluid_em_coupling_gyro(h[s], w[s], B, Y, Mbar); ~%"),
-  printf(fh, "    for (int c = 0; c < 3; ++c) M[3*s + c] = 2.0*Mbar[c] - M[3*s + c]; ~%"),
+  printf(fh, "    fluid_em_coupling_ampere_inv_perp(pd, rd, B, X_perp, Y); ~%"),
+  printf(fh, "    fluid_em_coupling_gyro_perp(h[s], w[s], B, Y, Mbar_perp); ~%"),
+  printf(fh, "    const double Mbar_par = X_par/N_par; ~%"),
+  printf(fh, "    for (int c = 0; c < 3; ++c) M[3*s + c] = 2.0*(Mbar_par*b[c] + Mbar_perp[c]) - M[3*s + c]; ~%"),
   printf(fh, "  } ~%"),
   printf(fh, "} ~%"),
   printf(fh, "~%")
