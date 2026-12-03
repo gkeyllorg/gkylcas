@@ -29,3 +29,27 @@ for cdim : 1 thru 3 do (
 )$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
+
+/* Kernels and header of the solve with special relativistic species
+   (fluid_em_coupling_sr_<c>x_ser_p1). */
+for cdim : 1 thru 3 do (
+  funcName : sconcat("fluid_em_coupling_sr_", cdim, "x_ser_p1"),
+  disp(printf(false, "Creating ~a", funcName)),
+  fh : openw(sconcat("~/max-out/", funcName, ".c")),
+  calcFluidEMCouplingSr(fh, funcName, cdim),
+  close(fh)
+)$
+
+fh : openw("~/max-out/gkyl_fluid_em_coupling_sr_kernels.h")$
+printf(fh, "#pragma once ~%")$
+printf(fh, "#include <float.h> ~%")$
+printf(fh, "#include <math.h> ~%")$
+printf(fh, "#include <stdbool.h> ~%")$
+printf(fh, "#include <gkyl_fluid_em_coupling_kernels.h> ~%")$
+printf(fh, "#include <gkyl_wv_sr_euler_priv.h> ~%")$
+printf(fh, "#include <gkyl_util.h> ~%")$
+printf(fh, "EXTERN_C_BEG ~%~%")$
+writeFluidEMCouplingSrNodeSolve(fh)$
+for cdim : 1 thru 3 do printf(fh, "~a; ~%~%", fluidEMCouplingSrSignature(cdim))$
+printf(fh, "EXTERN_C_END ~%")$
+close(fh)$
