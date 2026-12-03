@@ -24,7 +24,8 @@ for cdim : 1 thru 3 do (
   printf(fh, "GKYL_CU_DH void fluid_em_coupling_~ax_ser_p1(int num_species, const double qbym[GKYL_MAX_SPECIES],
   const bool has_energy[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt,
   const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
-  const double *sigma, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double* GKYL_RESTRICT em); ~%~%", cdim)
+  const double *curl_current, const double *sigma, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double* GKYL_RESTRICT em); ~%~%", cdim)
 )$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
