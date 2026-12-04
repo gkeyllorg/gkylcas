@@ -56,7 +56,6 @@ if __name__ == "__main__":
 #pragma once
 
 #include <gkyl_util.h>
-
 #define FLUID_COLL_CROSS_NTH {NTH}
 #define FLUID_COLL_CROSS_NT {NT}
 #define FLUID_COLL_CROSS_LTH_MIN {float(LTH_MIN)!r}
