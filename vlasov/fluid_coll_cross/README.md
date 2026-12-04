@@ -1,7 +1,7 @@
-# Table of the pair matrix of the collisions between SR Euler fluids
+# Table of the pair matrix of the Coulomb collisions between fluids
 
-Generator of `vlasov/ker/euler/gkyl_sr_fluid_coll_cross_tables.h` in gkeyll (read by
-`gkyl_sr_fluid_coll_cross_priv.h`). Python with mpmath, numpy and scipy; not Maxima, because the
+Generator of `vlasov/ker/euler/gkyl_fluid_coll_cross_tables.h` in gkeyll (read by
+`gkyl_fluid_coll_cross_priv.h`). Python with mpmath, numpy and scipy; not Maxima, because the
 table needs about 10^4 quadratures of Bessel functions in extended precision.
 
     python gen_table.py                      # table.npy (about 10 minutes on 8 cores)
