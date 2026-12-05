@@ -1,12 +1,13 @@
-# Normalized table functions of the pair matrix. Inputs Theta_a, Theta_b (= T/m c^2) and the
-# relative rapidity rho_f. v^2 = Theta/(1 + Theta); sig2 = v_a^2 + v_b^2; drift scale sqrt(2 sig2).
-# Reference forms (exact for cold beams, and at zero drift up to the tabulated factor):
-#   frame:  tanh(2 rho_a) = q sinh(2 rho_f)/(1 + q cosh(2 rho_f)), q = v_a^2/v_b^2 (rho_b: 1/q)
+# Reference forms of the table functions of the pair matrix (gen_table.py). Inputs Theta_a,
+# Theta_b (= T/m c^2) and the relative rapidity rho_f; v = Theta/(1 + Theta), sig2 = v_a + v_b,
+# drift scale sqrt(2 sig2). The forms are exact for cold beams, and at zero drift up to the
+# tabulated factor:
+#   frame:  tanh(2 rho_a) = q sinh(2 rho_f)/(1 + q cosh(2 rho_f)), q = v_a/v_b (rho_b: 1/q)
 #   N2   = r^2/sqrt(w^2 + c2^2),  c2 = (3/2) sqrt(pi/2) sqrt(sig2)
-#   lam1 = N2/(1 + w^2/(2 (v_a^2 cosh^2 rho_b + v_b^2 cosh^2 rho_a)))
-#   lam0 = N2 2 (v_a^2 sinh^2 rho_b + v_b^2 sinh^2 rho_a)/w^2 (1 + 0.5/(1 + y^2))
-# Table functions: F0 = ln(lam0/lam0_ref), F1 = ln(lam1/lam1_ref), F2 = ln(l22/N2),
-#                  F3 = logit(phi) - logit(phi_ref).
+#   lam1 = N2/(1 + w^2/(2 (v_a cosh^2 rho_b + v_b cosh^2 rho_a)))
+#   lam0 = N2 2 (v_a sinh^2 rho_b + v_b sinh^2 rho_a)/w^2 (1 + 0.5/(1 + y^2))
+# table_funcs forms F0 = ln(lam0/lam0_ref), F1 = ln(lam1/lam1_ref), F2 = ln(l22/N2) and
+# F3 = logit(phi) - logit(phi_ref) for the scan below; gen_table.py tabulates F1 in another form.
 import numpy as np
 
 def sinhc(x):  return np.where(np.abs(x) < 1e-4, 1 + x*x/6, np.sinh(x)/np.where(x == 0, 1, x))

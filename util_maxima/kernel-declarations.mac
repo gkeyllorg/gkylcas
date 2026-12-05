@@ -1,5 +1,5 @@
 /* Write C kernel declarations from a kernel list, the list the generating
-   driver loops over, so a header declares exactly the kernels that exist.
+   driver loops over, so a header declares the kernels that exist.
 
    A kernel record is a list [family, name, ...]: family selects the record's
    signature, name is the C function name, and the remaining entries are the

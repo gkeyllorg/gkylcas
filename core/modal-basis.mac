@@ -401,10 +401,8 @@ loadPhaseBasis(basisType, cdim, vdim, pOrder) := block(
       bC : copylist(basisC[pOrder]),  varsC : copylist(varsC),
       bP : copylist(basisP[pOrder]),  varsP : copylist(varsP)
     ) else (
-      /* Hybrid (tensor p=1 conf x p=2 vel): the velocity-only basis is p=2.
-         Compare against the REMAPPED type: the literal "hyb" never matched
-         here, which silently gave p=1 velocity bases to the LBO diffusion
-         face recoveries and made their equation systems rank-deficient. */
+      /* Hybrids (p=1 conf x p=2 vel): the velocity-only basis is p=2. The
+         test is on the remapped type btype, which "hyb" maps to TensorHybrid. */
       if btype = "TensorHybrid" or btype = "SerHybrid" then p : 2 else p : pOrder,
       bP    : subst([x=vx,y=vy,z=vz],copylist(basisC[p])),
       varsP : subst([x=vx,y=vy,z=vz],copylist(varsC)),
@@ -565,8 +563,7 @@ basisFromVars(basisType, varsIn, pOrder) := block(
   btype : basisType,
   if basisType="ser" then btype : "Ser"
   elseif basisType="tensor" then btype : "Tensor"
-  /* "hyb" IS the tensor hybrid (p=1 conf x p=2 vel), consistent with
-     loadPhaseBasis; the Serendipity-flavored "Hybrid" basis is retired. */
+  /* "hyb" is the tensor hybrid (p=1 conf x p=2 vel), as in loadPhaseBasis. */
   elseif basisType="hyb" then btype : "TensorHybrid"
   elseif basisType="gkhyb" then btype : "GkHybrid"
   elseif basisType="tenhyb" then btype : "TensorHybrid"

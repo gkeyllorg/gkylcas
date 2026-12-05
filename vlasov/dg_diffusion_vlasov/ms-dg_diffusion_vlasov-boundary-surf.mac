@@ -3,9 +3,8 @@ load("vlasov/dg_diffusion_vlasov/diffFuncs-vlasov-boundary-surf.mac")$
 load("vlasov/dg_diffusion_vlasov/dg-diffusion-vlasov-kernel-lists.mac")$
 
 /* Generate the boundary surface kernels of the vlasov diffusion term, in the
-   configuration-space directions. To apply diffusion in velocity space too,
-   add the velocity directions in the list and, if the diffusion coefficient
-   should depend on velocity space, change the generating function.
+   configuration-space directions, with a coefficient that depends on position
+   space only.
    The kernels generated are those of dgDiffusionVlasovBoundarySurfKernels()
    (dg-diffusion-vlasov-kernel-lists.mac), which ms-dg_diffusion_vlasov-header.mac
    declares. A file holds the kernels of one diffusion order, direction and

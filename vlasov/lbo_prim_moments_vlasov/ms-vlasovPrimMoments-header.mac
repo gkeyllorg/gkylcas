@@ -1,5 +1,5 @@
 /* Generate the header file of the primitive moments of the Vlasov LBO. It
-   declares exactly the kernels listed in lbo-prim-moments-vlasov-kernel-lists.mac,
+   declares the kernels listed in lbo-prim-moments-vlasov-kernel-lists.mac,
    the lists the generating drivers use. */
 
 load("vlasov/lbo_prim_moments_vlasov/lbo-prim-moments-vlasov-kernel-lists.mac")$

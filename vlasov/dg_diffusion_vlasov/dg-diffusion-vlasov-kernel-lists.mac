@@ -1,8 +1,7 @@
 /* The Vlasov diffusion kernels that exist: one list per generating driver.
 
-   Each driver generates exactly its list, and ms-dg_diffusion_vlasov-header.mac
-   declares exactly these lists in gkyl_dg_diffusion_vlasov_kernels.h, so the
-   header and the kernels cannot drift apart:
+   Each driver generates its list, and ms-dg_diffusion_vlasov-header.mac
+   declares the same lists in gkyl_dg_diffusion_vlasov_kernels.h:
      dgDiffusionVlasovVolKernels()          -> ms-dg_diffusion_vlasov-vol.mac
      dgDiffusionVlasovSurfKernels()         -> ms-dg_diffusion_vlasov-surf.mac
      dgDiffusionVlasovBoundarySurfKernels() -> ms-dg_diffusion_vlasov-boundary-surf.mac

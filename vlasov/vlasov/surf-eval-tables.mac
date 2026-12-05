@@ -48,7 +48,7 @@ load("vlasov/vlasov/nodal-lax-emit.mac");
 
 /* Symbol tag for a combo's table set: ser ho variants carry _ho; tensor p>1
    kernels are generated at the higher node count under the plain name; the
-   p=1 HYBRIDS (tensor and Serendipity) follow the ser convention (lo plain +
+   p=1 hybrids (tensor and Serendipity) follow the ser convention (lo plain +
    _ho variant, with the extra ho node in velocity directions only). */
 surfTabTag(cdim, vdim, basisFun, polyOrder, useHigherOrder) := block([tag],
   tag : sconcat(cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),

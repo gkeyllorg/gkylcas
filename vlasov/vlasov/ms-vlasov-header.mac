@@ -1,12 +1,12 @@
 /* Generate the two Vlasov kernel headers:
    gkyl_vlasov_kernels.h (vlasov/ker/vlasov): volume, surface, boundary
      surface, Hamiltonian/radiation-drag construction, and Jv utility
-     kernels -- everything the vlasov (hyper_dg) updater family calls.
+     kernels, all called by the vlasov (hyper_dg) updater family.
    gkyl_flux_vlasov_kernels.h (vlasov/ker/flux_vlasov): the alpha_quad
      producers and lax_flux_nodal kernels the vlasov_{vel,conf}_flux_surf
      updaters call, plus (via gkyl_vlasov_surf_node_kernels.h) their
      per-node companions.
-   Each declares exactly the kernels of its lists (vlasov-kernel-lists.mac,
+   Each declares the kernels of its lists (vlasov-kernel-lists.mac,
    vlasov-flux-kernel-lists.mac), the lists the generating drivers use. */
 
 load("vlasov/vlasov/vlasov-kernel-lists.mac")$

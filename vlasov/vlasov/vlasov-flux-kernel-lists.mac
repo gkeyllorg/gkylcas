@@ -1,8 +1,7 @@
 /* The flux kernels that exist: one list per generating driver.
 
-   Each driver generates exactly its list, and ms-vlasov-header.mac declares
-   exactly these lists in gkyl_flux_vlasov_kernels.h, so the header and the
-   kernels cannot drift apart:
+   Each driver generates its list, and ms-vlasov-header.mac declares the same
+   lists in gkyl_flux_vlasov_kernels.h:
      vlasovVelFluxKernels()  -> vlasov/ms-vlasovVelFluxSurf.mac
      triadConfFluxKernels()  -> triads/ms-triadConfFluxSurf.mac
      triadVelFluxKernels()   -> triads/ms-triadVelFluxSurf.mac

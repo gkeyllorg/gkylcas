@@ -398,7 +398,7 @@ calcM1iVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, hamil_rep, rep) := bloc
 )$  
 
 /* Calculate the conserved densities M0 = <Jf>, M1i = <p_i Jf> and M2 = <H Jf>
-   simultaneously. Jf carries the TOTAL velocity-map Jacobian and p_i is the
+   simultaneously. Jf carries the total velocity-map Jacobian and p_i is the
    velocity coordinate of the stored velocity map, so M1i is the momentum density
    (the particle flux <dH/dp_i f> is the M1i moment). Takes the representation of
    the Hamiltonian (velocity-space dense or sparse, or phase space) for M2. */
@@ -533,13 +533,13 @@ calcM0ReduceVmap(fh, funcNm, cdim, vdim, basisFun, polyOrder, upper, rep) := blo
    the file's include. */
 calcMomentKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, mom, hamil_rep) := block([rep, hyb],
   /* Serendipity -> C^0 linear map (constant Jacobian); tensor -> C^1 cubic
-     map (quadratic Jacobian) at EVERY p, including the p=1 hybrid. */
+     map (quadratic Jacobian) at every p, including the p=1 hybrid. */
   rep : vlasovVelMapRep(basisFun),
   /* The tensor p=1 hybrid factors the M1i and five-moment velocity integrals by direction
      (calcMomHybFactored). */
   hyb : is(basisFun = "tensor" and polyOrder = 1),
   /* Hamiltonian moments. M1i = < (1/J_v,i) dH/dv_i Jf >: the dH/dv_i derivative picks up
-     1/J_v,i -- the velocity-map Jacobian in the DIRECTION OF THE DERIVATIVE only; the total
+     1/J_v,i, the velocity-map Jacobian along the derivative direction only; the total
      map Jacobian stays on Jf. The phase-space Hamiltonian (canonical-PB/triads) variants
      carry the same per-direction factors (identity map => runtime factors of 1.0). M2 =
      <H Jf> has no derivative, so no factor. */

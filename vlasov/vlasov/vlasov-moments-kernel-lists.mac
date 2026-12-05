@@ -1,8 +1,7 @@
 /* The Vlasov moment kernels that exist:
      vlasovMomentsKernels() -> vlasov/ms-vlasovMoments.mac
-   The driver generates exactly this list, and ms-vlasov-moments-header.mac
-   declares exactly it in gkyl_mom_vlasov_kernels.h, so the header and the
-   kernels cannot drift apart.
+   The driver generates this list, and ms-vlasov-moments-header.mac declares
+   the same list in gkyl_mom_vlasov_kernels.h.
 
    A kernel is a record laid out as in vlasov-kernel-lists.mac,
    [family, name, dir, c, v, basis, polyOrder, ho, rep], with dir = 0 and
@@ -35,7 +34,7 @@ vlasovMomentsKernels() := block([out, ps, b, c, v, p, rep, mom],
       for mom in ["M1i", "M2", "M3i", "five_moments", "int_five_moments"] do
         if not(mom = "M3i" and b # "ser") then
           out : endcons(vlasovMomentRecord(mom, sconcat("mom_vlasov_hamil_", rep, "_", mom), rep, ps), out),
-    /* Partial (threshold) M0 moments: 1V only for now. */
+    /* Partial (threshold) M0 moments: 1V only. */
     if (v = 1) then
       for mom in ["M0_upper", "M0_lower"] do
         out : endcons(vlasovMomentRecord(mom, sconcat("mom_vlasov_", mom), "", ps), out),

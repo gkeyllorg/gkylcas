@@ -1,4 +1,4 @@
-/* Generate gkyl_dg_diffusion_vlasov_kernels.h. It declares exactly the kernels
+/* Generate gkyl_dg_diffusion_vlasov_kernels.h. It declares the kernels
    listed in dg-diffusion-vlasov-kernel-lists.mac, the lists the generating
    drivers use. */
 kill(all)$

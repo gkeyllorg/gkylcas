@@ -804,9 +804,9 @@ main(int argc, char **argv)
   tm = gkyl_time_diff_now_sec(tstart);
   std::cout << "Generating of modal tensor basis took " << tm << " seconds" << std::endl;
 
-  // The old additive Serendipity-flavored hybrid ("hyb") outputs are
-  // retired: the Vlasov hybrids are "tenhyb" (tensor p=2 velocity) and
-  // "serhyb" (Serendipity p=2 velocity), generated below.
+  // The Vlasov hybrids are "tenhyb" (tensor p=2 velocity) and "serhyb"
+  // (Serendipity p=2 velocity), generated below; the additive "hyb" basis is
+  // not generated.
   // gen_hyb_basis();
 
   tstart = gkyl_wall_clock();

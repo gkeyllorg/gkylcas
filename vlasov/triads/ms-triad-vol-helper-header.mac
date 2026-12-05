@@ -4,7 +4,7 @@ load("vlasov/vlasov/vlasov-basis.mac");
 
 /* Serendipity basis. */
 /* Serendipity basis. */
-minPolyOrder_Ser : 2$  /* p=1 (the hybrids) triads are nodal: ms-triadNodal.mac (D4). */
+minPolyOrder_Ser : 2$  /* p=1 (the hybrids) triads are nodal: ms-triadNodal.mac. */
 maxPolyOrder_Ser : 2$
 minCdim_Ser : 1$
 minVdim_Ser : 1$    /* see begining of v loop below though. */
@@ -27,15 +27,15 @@ maxCdim      : [maxCdim_Ser]$
 maxVdim      : [maxVdim_Ser]$
 velHamil     : [true, false]$
 
-/* All flavors use the comps machinery at c+v>=5 (see ms-triadVol.mac
-   policy); the sparse flavor inlines the exact bracket below 5D, so its
+/* All flavors use the comps machinery at c+v>=5 (see ms-triadVol.mac);
+   the sparse flavor inlines the exact bracket below 5D, so its
    vol_alpha declarations are 5D/6D-only. */
 hamilLabels : ["vel_dense", "vel_sparse", "phase"]$
 
 printPrototype(comp, deco, ci, vi, bStr, hStr, pi) := block([si],
   if (ci <= vi and pi < 3) then (
     /* Sparse vol_alpha exists only at c+v>=5 (inline bracket below);
-       RULE: hamil_phase at c+v>=5 is p=1 only. */
+       hamil_phase at c+v>=5 is p=1 only. */
     if (comp = 0 and not(hStr = "vel_sparse" and ci+vi < 5)
         and not(hStr = "phase" and ci+vi>=5 and pi>1)) then (
       printf(fh, "~avoid vlasov_nc_hamil_~a_vol_alpha_~ax~av_~a_p~a(const double *w, const double *dxv, const int dir,

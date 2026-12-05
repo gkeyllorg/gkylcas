@@ -1,6 +1,6 @@
 /* Generate gkyl_vlasov_surf_node_kernels.h: declarations of the per-node
    companions that each flux kernel file defines next to its kernel (see the
-   comment written into the header). The kernels are exactly those of
+   comment written into the header). The kernels are those of
    vlasov-flux-kernel-lists.mac, the lists the generating drivers use:
    producers (alpha_quad) have the stage <name>_shared, Lax fluxes the stages
    <name>_g, _node, _prj and the CFL finalizer _cfl. */

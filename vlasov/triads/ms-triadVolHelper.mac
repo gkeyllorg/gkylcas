@@ -7,7 +7,7 @@ load(stringproc)$
 
 /* Serendipity basis. */
 /* Serendipity basis. */
-minPolyOrder_Ser : 2$  /* p=1 (the hybrids) triads are nodal: ms-triadNodal.mac (D4). */
+minPolyOrder_Ser : 2$  /* p=1 (the hybrids) triads are nodal: ms-triadNodal.mac. */
 maxPolyOrder_Ser : 2$
 minCdim_Ser : 1$
 minVdim_Ser : 2$    /* see begining of v loop below though. */
@@ -36,7 +36,7 @@ velHamil     : ["vel_dense", "vel_sparse", "phase"]$
 clabels : ["x","y","z"]$
 vlabels : ["vx","vy","vz"]$
 /* Sparse vol_alpha exists only at c+v>=5: below 5D the sparse flavor
-   inlines the exact bracket (see the POLICY note in ms-triadVol.mac). */
+   inlines the exact bracket (see ms-triadVol.mac). */
 hamilLabels : ["vel_dense", "vel_sparse", "phase"]$
 
 /* Generate kernels of selected types. */

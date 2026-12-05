@@ -2,9 +2,8 @@
    driver.
      vlasovPrimMomentsKernels("self")   -> ms-vmSelfPrimMomsLBO.mac
      vlasovPrimMomentsKernels("cross")  -> ms-vmCrossPrimMomsLBO.mac
-   Each driver generates exactly its list, and ms-vlasovPrimMoments-header.mac
-   declares exactly these lists in gkyl_prim_lbo_vlasov_kernels.h, so the header
-   and the kernels cannot drift apart.
+   Each driver generates its list, and ms-vlasovPrimMoments-header.mac declares
+   the same lists in gkyl_prim_lbo_vlasov_kernels.h.
 
    A kernel is a record laid out as in vlasov/vlasov/vlasov-kernel-lists.mac,
    [family, name, dir, c, v, basis, polyOrder], with family "self" or "cross"

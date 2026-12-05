@@ -1,5 +1,5 @@
 /* Generate gkyl_mom_vlasov_kernels.h, the header of the Vlasov moment and
-   integrated moment kernels. It declares exactly the kernels listed in
+   integrated moment kernels. It declares the kernels listed in
    vlasov-moments-kernel-lists.mac, the list the generating driver uses. */
 
 load("util_maxima/kernel-declarations.mac")$

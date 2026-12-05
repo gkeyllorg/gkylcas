@@ -1,9 +1,8 @@
 /* The kernels of the cross primitive moments of the Vlasov BGK operator that
    exist:
      vlasovCrossPrimMomsBGKKernels()  -> ms-vmCrossPrimMomsBGK.mac
-   The driver generates exactly this list, and ms-vmCrossPrimMomsBGK-header.mac
-   declares exactly it in gkyl_vlasov_cross_prim_moms_bgk_kernels.h, so the
-   header and the kernels cannot drift apart.
+   The driver generates this list, and ms-vmCrossPrimMomsBGK-header.mac
+   declares the same list in gkyl_vlasov_cross_prim_moms_bgk_kernels.h.
 
    A kernel is a record laid out as in vlasov/vlasov/vlasov-kernel-lists.mac,
    [family, name, dir, c, v, basis, polyOrder], with family "cross" and dir = 0.

@@ -5,7 +5,7 @@ load("vlasov/conf_nodal/conf-nodal.mac")$
 /* ...... USER INPUTS........ */
 minCdim : 1$
 maxCdim : 3$
-/* Velocity dimensions of the hybrid phase bases (p=1 in configuration space). */
+/* Velocity dimensions of the serendipity hybrid phase bases (p=1 in configuration space). */
 minVdim : 1$
 maxVdim : 1$
 /* ...... END OF USER INPUTS........ */

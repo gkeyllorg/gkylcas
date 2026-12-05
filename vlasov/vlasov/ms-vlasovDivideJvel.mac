@@ -12,10 +12,10 @@ load(stringproc)$
 */
 
 /* The kernels generated are those of vlasovDivideJvelKernels()
-   (vlasov-kernel-lists.mac), which ms-vlasov-header.mac declares. Tensor (p>1)
-   uses the C^1 cubic map representation; Serendipity (and p=1) uses the C^0
-   piecewise linear representation. The tensor p=1 hybrid factors the velocity
-   part by direction (jvelFactored). */
+   (vlasov-kernel-lists.mac), which ms-vlasov-header.mac declares. Tensor p>1
+   uses the C^1 cubic map representation and Serendipity the C^0 piecewise
+   linear one. The tensor p=1 hybrid divides by J at the velocity
+   Gauss-Legendre nodes direction by direction (jvelFactored). */
 
 for k in vlasovDivideJvelKernels() do block([fam, name, dir, cdim, vdim, basisFun, polyOrder, ho, rep, velMap, fh],
   [fam, name, dir, cdim, vdim, basisFun, polyOrder, ho, rep] : k,

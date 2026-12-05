@@ -1,5 +1,5 @@
 /* Generate the header file of the boundary corrections of the moments in the
-   Vlasov LBO. It declares exactly the kernels listed in
+   Vlasov LBO. It declares the kernels listed in
    lbo-vlasov-kernel-lists.mac, the list the generating driver uses. */
 
 load("vlasov/lbo_vlasov/lbo-vlasov-kernel-lists.mac")$

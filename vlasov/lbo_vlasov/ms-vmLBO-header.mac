@@ -1,6 +1,6 @@
-/* Generate the header file for Vlasov LBO kernels. It declares exactly the
-   kernels listed in lbo-vlasov-kernel-lists.mac, the lists the generating
-   drivers use. */
+/* Generate the header file for Vlasov LBO kernels. It declares the kernels
+   listed in lbo-vlasov-kernel-lists.mac, the lists the generating drivers
+   use. */
 
 load("vlasov/lbo_vlasov/lbo-vlasov-kernel-lists.mac")$
 load("util_maxima/kernel-declarations.mac")$

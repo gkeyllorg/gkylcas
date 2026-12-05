@@ -41,8 +41,7 @@ minDim       : [minDim_Ser, minDim_Tensor]$
 maxDim       : [maxDim_Ser, maxDim_Tensor]$
 
 /* "tenhyb" is the tensor hybrid (p=1 conf x tensor p=2 vel) and "serhyb"
-   the Serendipity hybrid (p=1 conf x Ser p=2 vel); the old additive "hyb"
-   outputs are retired. */
+   the Serendipity hybrid (p=1 conf x Ser p=2 vel). */
 bNameHyb   : ["gkhyb","tenhyb","serhyb"]$
 minCdimHyb : [minCdim_gkhyb, minCdim_hyb, minCdim_hyb]$
 maxCdimHyb : [maxCdim_gkhyb, maxCdim_hyb, maxCdim_hyb]$

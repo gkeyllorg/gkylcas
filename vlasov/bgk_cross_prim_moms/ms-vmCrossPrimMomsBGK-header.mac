@@ -1,5 +1,5 @@
 /* Generate the header file for cross primitive moments kernels in the Vlasov
-   BGK. It declares exactly the kernels listed in
+   BGK. It declares the kernels listed in
    bgk-cross-prim-moms-kernel-lists.mac, the list the generating driver uses. */
 
 load("vlasov/bgk_cross_prim_moms/bgk-cross-prim-moms-kernel-lists.mac")$

@@ -3,11 +3,10 @@
                                     "diff" and term "vol", "surf" or
                                     "boundary_surf" (file name: boundary-surf)
      momBcorrLBOVlasovKernels()  -> ms-vmBoundaryCorr.mac
-   Each driver generates exactly its list, and the header generators declare
-   exactly these lists (ms-vmLBO-header.mac the first in
-   gkyl_lbo_vlasov_kernels.h, ms-vmBoundaryCorr-header.mac the second in
-   gkyl_mom_bcorr_lbo_vlasov_kernels.h), so headers and kernels cannot drift
-   apart.
+   Each driver generates its list, and the header generators declare the same
+   lists (ms-vmLBO-header.mac the first in gkyl_lbo_vlasov_kernels.h,
+   ms-vmBoundaryCorr-header.mac the second in
+   gkyl_mom_bcorr_lbo_vlasov_kernels.h).
 
    A kernel is a record laid out as in vlasov/vlasov/vlasov-kernel-lists.mac,
    [family, name, dir, c, v, basis, polyOrder]: family selects the generating

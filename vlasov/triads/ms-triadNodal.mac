@@ -1,4 +1,4 @@
-/* Generate the triad kernels with NODAL Poisson-tensor storage (p=1 hybrid bases:
+/* Generate the triad kernels with nodal Poisson-tensor storage (p=1 hybrid bases:
    tensor hybrid with the C^1 cubic velocity map, *_tensor_p1, and Serendipity hybrid
    with the C^0 linear one, *_ser_p1) for the sparse ("vel_sparse") and dense
    ("vel_dense") velocity Hamiltonians and the phase-space Hamiltonian ("phase", GR

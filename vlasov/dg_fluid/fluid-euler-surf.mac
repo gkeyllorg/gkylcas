@@ -1,6 +1,6 @@
 /* This script generates the kernels for the surface terms of Euler's equations
    (isIso = false) and of the isothermal Euler equations (isIso = true), as two kernels per
-   direction, the program flow of the kinetic equations:
+   direction, with the layout of the kinetic equations:
 
    - euler_flux_surf: the numerical flux of one interface as an expansion on the surface basis.
      The flux is that of the Riemann solver of the wave equation object, as in the finite-volume
@@ -113,8 +113,7 @@ calcEulerFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
 
   /* The Riemann problems of the points are independent, and each is a chain of divisions and
      square roots. Every stage is written for all the points before the next stage, so that the
-     chains of the points run side by side in an out-of-order processor (a point solved from
-     start to end before the next one costs 1.6 times as much per point in 2x). */
+     chains of the points run side by side in an out-of-order processor. */
 
   /* Stage 1: states at the quadrature points, rotated to the frame of the interface, and their
      jumps. */

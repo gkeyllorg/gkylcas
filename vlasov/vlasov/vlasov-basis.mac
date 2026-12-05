@@ -1,25 +1,25 @@
 load("core/modal-basis.mac");
 load("util_maxima/out-scripts.mac");
 
-/* ---- The single source of truth for the basis <-> velocity-map dichotomy ----
-   ser    -> C^0 linear velocity map, piecewise-CONSTANT Jacobian ("linear");
-             p=1 ser is the SERENDIPITY HYBRID basis (p=1 conf x Serendipity
+/* Basis and velocity-map pairing of the Vlasov generators:
+   ser    -> C^0 linear velocity map, piecewise-constant Jacobian ("linear");
+             p=1 ser is the Serendipity hybrid basis (p=1 conf x Serendipity
              p=2 velocity).
-   tensor -> C^1 cubic velocity map, continuous piecewise-QUADRATIC Jacobian
-             ("cubic"), for ALL polyOrder: p=1 tensor is the TENSOR HYBRID
+   tensor -> C^1 cubic velocity map, continuous piecewise-quadratic Jacobian
+             ("cubic"), for all polyOrder: p=1 tensor is the tensor hybrid
              basis (p=1 tensor conf x p=2 tensor velocity), whose quadratic
-             velocity basis can always represent the quadratic Jacobian.
-   The position (configuration-space) map is C^0 linear REGARDLESS of basis
-   type; constant conf-Jacobian reads are always valid.
-   Node-count convention: ser/tensor p>1 keep the historical isotropic counts
-   (p+1, +1 in ho variants; tensor ho-only at p+2). Both HYBRIDS (p=1) are
-   anisotropic: conf 2 nodes/dim always; vel 3 nodes/dim (lo) or 4 (ho). */
+             velocity basis represents the quadratic Jacobian.
+   The position (configuration-space) map is C^0 linear for both basis types,
+   so constant conf-Jacobian reads are valid.
+   Node counts per direction: ser/tensor p>1 are isotropic (p+1, +1 in ho
+   variants; tensor ho-only at p+2). The p=1 hybrids are anisotropic: conf 2
+   nodes/dim; vel 3 nodes/dim (lo) or 4 (ho). */
 
 /* p=1 is a hybrid basis (p=1 conf x p=2 vel) for both basis types. */
 vlasovIsHyb(polyOrder) := is(polyOrder = 1)$
 
-/* Basis type string for basisFromVars/loaders: pure p=1 is never used by
-   Vlasov generators -- p=1 IS a hybrid (tensor or Serendipity). */
+/* Basis type string for basisFromVars/loaders: in the Vlasov generators p=1
+   is a hybrid (tensor or Serendipity), never the pure p=1 basis. */
 vlasovBtype(basisFun, polyOrder) :=
   if vlasovIsHyb(polyOrder) then (if basisFun = "tensor" then "tenhyb" else "serhyb")
   else basisFun$
@@ -56,9 +56,9 @@ vlasovBasisInfo(basisFun, polyOrder, useHigherOrder) := block(
 
 /* Per-direction stride (= node count) of the stored jacob_vel_surf blocks, the
    layout the C-side velocity map writes. The C^1 cubic map of the tensor bases
-   stores the direction's 1D Jacobian at the ACTIVE variant's velocity surface
+   stores the direction's 1D Jacobian at the active variant's velocity surface
    quadrature nodes: 3 (lo) / 4 (ho) for the tensor hybrid, p+2 for tensor p>=2
-   (ho-only BY DESIGN -- p+2 points integrate the nonlinear term exactly). The
+   (ho only, since p+2 points integrate the nonlinear term exactly). The
    C^0 linear map of the Serendipity bases (the Serendipity hybrid included) has
    a constant Jacobian in the cell and stores it at pVel+2 nodes for both
    variants, so the Serendipity lo kernels read the same layout as the ho ones. */

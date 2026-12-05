@@ -1,5 +1,5 @@
 /* Surface force producers of the triad (non-canonical Poisson bracket) Vlasov
-   equation with NODAL Poisson-tensor storage, for the p=1 hybrids: the tensor hybrid
+   equation with nodal Poisson-tensor storage, for the p=1 hybrids: the tensor hybrid
    with the C^1 cubic velocity map, and the Serendipity hybrid with the C^0 linear map
    (stored as a degenerate cubic, its cell-constant Jacobian replicated at the nodes).
    For the sparse ("vel_sparse") and dense ("vel_dense") velocity Hamiltonians and the
@@ -7,9 +7,9 @@
 
    Same sum-factorized ABI as the modal producers (alpha-factor-emit.mac),
      alpha(i, j) = sum_t O_t(i) * I_t(j),
-   with the same inner (velocity-node) factors, but the outer factors are READ
+   with the same inner (velocity-node) factors; the outer factors are read
    from the Poisson tensor stored at the configuration-space Gauss-Legendre nodes
-   instead of evaluating a modal expansion there:
+   (no modal expansion is evaluated there):
 
    - configuration-direction surfaces: poisson_tensor_conf is the cell's face
      storage, [dir][face][face node][component] with face 0 the lower and 1 the

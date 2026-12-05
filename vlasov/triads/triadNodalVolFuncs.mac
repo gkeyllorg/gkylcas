@@ -16,7 +16,7 @@
 
    Every configuration-space product (test-function derivative x Poisson tensor x f)
    is at most cubic per direction for the p=1 Poisson tensor, so the configuration-
-   space integral is EXACT with 2 Gauss-Legendre points per direction (unit weights).
+   space integral is exact with 2 Gauss-Legendre points per direction (unit weights).
    The cell update is therefore a sum over the 2^cdim configuration-space nodes of a
    velocity-space-only modal update, using phi_k = coef_k * bC[c] * bV[m]. Each
    vel-vel pair stays antisymmetric node by node, so the discrete Hamiltonian is
@@ -739,8 +739,8 @@ calcTriadNodalVolCellModes(fh, funcNm, cdim, vdim, hamil_rep, canonical, bn) := 
    2-node quadrature is exact; a phase-space Hamiltonian adds the configuration
    dependence of H (the interpolated-characteristic definition of the GR triads).
    The sparse velocity Hamiltonian keeps the modal calcBVol kernels: d_v H depends on
-   one velocity coordinate there, the modal product is already compact, and the
-   per-node velocity contractions cost 1.2-1.8x its time. */
+   one velocity coordinate there, so the modal product is compact and cheaper than the
+   per-node velocity contractions. */
 calcTriadNodalBVol(fh, funcNm, cdim, vdim, hamil_rep, Bdir, bn) := block(
   [varsC, bC, varsV, bV, varsP, bP, NC, NV, NP, cIdx, mIdx, coefL, nodesC, NQ, sSyms, sub_q,
    bC_q, vc, f_s, U_s, f_node_c, mats, a, b, t, d, k, m, p, lab, dv1s, tP, tQ,

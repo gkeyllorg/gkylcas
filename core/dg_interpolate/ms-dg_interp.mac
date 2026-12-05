@@ -6,7 +6,7 @@ load(stringproc)$
 
 /* ...... USER INPUTS........ */
 
-/* Serendipity basis: in phase space p=1 IS the Ser hybrid (p1 conf x Ser
+/* Serendipity basis: in phase space p=1 is the Ser hybrid (p1 conf x Ser
    p2 vel). */
 minPolyOrder_Ser : 1$
 maxPolyOrder_Ser : 2$
@@ -74,7 +74,7 @@ for bInd : 1 thru length(bName) do (
         printf(fh, " ~%"),
         
         funcName : sconcat("dg_interpolate_vlasov_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
-        /* Ser p=1 IS the Ser hybrid (p1 conf x Ser p2 vel). */
+        /* Ser p=1 is the Ser hybrid (p1 conf x Ser p2 vel). */
         bFun : if (bName[bInd] = "ser" and polyOrder = 1) then "serhyb" else bName[bInd],
         gen_dg_interp_kern(fh, funcName, c, v, bFun, polyOrder, false),
         close(fh)

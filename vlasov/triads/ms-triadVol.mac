@@ -22,21 +22,14 @@ for k in triadVolKernels() do block([fam, name, dir, cdim, vdim, basisFun, polyO
   disp(name),
   fh : openw(sconcat("~/max-out/", name, ".c")),
   if (fam = "nc_hamil_vol") then (
-    /* The sparse (separable) Hamiltonian ALWAYS inlines the exact
-       bracket: sparsity keeps those kernels generable/compilable at
-       every combo where the dense flavor needs the precomputed-alpha
-       + comps split, and the inline kernels are 1.4-3x faster inside
-       hyper_dg. The sparse flavor therefore never uses the hamil_gen
-       comps machinery. Note the exact bracket and the
-       precomputed-alpha path are slightly different discretizations
-       when the Poisson tensor varies within a cell (alpha projection
-       truncates; ~1e-4-1e-3 relative at p=2, machine-identical at
-       p=1). Dense and phase keep the size gate (inline where
-       affordable, precomputed-alpha otherwise); at c+v>=5 sparse
-       joins them on the comps split per the policy above. */
-    /* POLICY: at 5D/6D (c+v>=5) EVERY Hamiltonian flavor takes the
-       comps split (compile time dominates; no special cases), so the
-       sparse inline-exact-bracket path is limited to c+v<5. */
+    /* Below five dimensions the sparse (separable) Hamiltonian inlines the
+       exact bracket, which sparsity keeps small enough to generate and
+       compile. The dense and phase-space Hamiltonians inline it where the
+       kernel size allows and otherwise use the precomputed alpha with the
+       hamil_gen comps kernels (calcHamilVolNonCanonicalAlphaPreComp), as
+       every representation does at c+v>=5. The two paths are different
+       discretizations when the Poisson tensor varies within a cell (the
+       projection of alpha truncates). */
     if ( (rep = "vel_sparse" and not(cdim+vdim>4)) or ( not(cdim+vdim>4) and not(vdim = 3 and polyOrder = 2) and not(vdim = 3 and cdim = 1 and polyOrder = 2) and not(vdim = 2 and cdim = 2 and polyOrder = 2) ) ) then
       calcHamilVolNonCanonical(fh, name, cdim, vdim, basisFun, polyOrder, rep, false)
     else

@@ -2,8 +2,8 @@
    phase-space helpers the lists share (vlasov-flux-kernel-lists.mac uses them
    too).
 
-   Each driver generates exactly its list, and the header generators declare
-   exactly these lists, so headers and kernels cannot drift apart:
+   Each driver generates its list, and the header generators declare the same
+   lists:
      vlasovVolKernels()            -> vlasov/ms-vlasovVol.mac
      vlasovSurfKernels()           -> vlasov/ms-vlasovSurf.mac
      vlasovBoundarySurfKernels()   -> vlasov/ms-vlasovBoundarySurf.mac
