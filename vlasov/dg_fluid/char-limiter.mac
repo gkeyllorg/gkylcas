@@ -1,0 +1,183 @@
+/* Characteristic slope limiter of a hyperbolic system in DG, shared by the DG fluid
+   (fluid-vars-limiter.mac) and the Maxwell (em-vars-limiter.mac) generators.
+
+   In the direction dir, the slope of the cell (the coefficient of the linear basis function of dir)
+   and limiter_fac times the differences of the cell averages with the two neighbours are rotated to
+   the local frame of the face normal and decomposed once on the eigenvectors of the flux Jacobian at
+   the cell average. Each characteristic amplitude is limited by minmod (min + max form: no branch on
+   the data), and the cell loses the eigenvectors times the removed amplitudes da = amp_c - minmod.
+   The higher coefficients (all beyond the constant and the linear ones) are decomposed on the same
+   eigenvectors, into amplitudes beta. A pure higher coefficient (a power of the coordinate of dir)
+   carries, with the slope, the variation along dir that the minmod measures: each of its amplitudes
+   loses min(|beta|, charLimHiFac |da|), with the sign of beta, so that a slope the minmod removes
+   takes them with it at a jump or a kink (|beta| <= sqrt(7/3) |amp_c| for either anywhere in a 1D
+   cell, p <= 3). The other higher coefficients (mixed and transverse) carry the variation along the
+   other directions, of which the minmod of dir says nothing definite: each wave loses only the
+   fraction |da| / (|amp_c| + sum of their |beta|) of their amplitudes. Both are continuous in the
+   data, so that round-off in the data changes the result by round-off, and a cell in which no
+   amplitude is limited keeps its coefficients exactly. The limiter reads only the cell averages of
+   the neighbours, which it does not change, so the order in which the cells are limited does not
+   matter.
+
+   sys describes the system as a list of equations key = value:
+     "include": the headers of the kernel;
+     "arr": the name of the state arrays (<arr>_l, <arr>_c, <arr>_r);
+     "doc": the comment that describes the state;
+     "flds": the names of the components;
+     "rot": the rotation to the local frame (a function of wv_eqn, tau1, tau2, norm, in, out);
+     "vecs": the first component (0-based) of each 3-vector, rotated with norm, tau1 and tau2;
+     "numAmp": the number of amplitudes;
+     "setup": lambda([]): C lines of the quantities of the decomposition, from the local cell
+       average q_c_local and wv_eqn;
+     "amp": lambda([tg, vc]): C lines that declare the array tg[numAmp] of the amplitudes of the
+       local vector vc;
+     "recomp": lambda([am]): the local components (C expressions) of the eigenvectors times the
+       amplitudes am. */
+
+/* Largest loss of a pure higher amplitude per unit of slope amplitude removed. */
+charLimHiFac : 2.0$
+
+calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
+  [varsC, bC, NC, flds, numEq, arr, rot, vecs, numAmp, setupLines, ampLines, recomp, hiIdx, pureIdx,
+   mixIdx, rotBack, line, s, k, m],
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+
+  flds : assoc("flds", sys),
+  numEq : length(flds),
+  arr : assoc("arr", sys),
+  rot : assoc("rot", sys),
+  vecs : assoc("vecs", sys),
+  numAmp : assoc("numAmp", sys),
+  setupLines : assoc("setup", sys),
+  ampLines : assoc("amp", sys),
+  recomp : assoc("recomp", sys),
+
+  /* Higher coefficients: those beyond the constant and the linear ones; pure: functions of the
+     coordinate of dir alone; mixed and transverse: the others. */
+  hiIdx : makelist(j + cdim, j, 1, NC - 1 - cdim),
+  pureIdx : sublist(hiIdx, lambda([mm],
+    every(lambda([v], freeof(v, bC[mm+1])), delete(varsC[dir], varsC)))),
+  mixIdx : sublist(hiIdx, lambda([mm], not member(mm, pureIdx))),
+
+  /* Global component k (0-based) of the local vector named v. */
+  rotBack : lambda([v, kc], block([st, s0, jc],
+    st : sublist(vecs, lambda([sv], kc >= sv and kc <= sv + 2)),
+    if length(st) = 0 then sconcat(v, "[", kc, "]")
+    else (
+      s0 : st[1], jc : kc - s0,
+      sconcat(v, "[", s0, "]*norm[", jc, "] + ", v, "[", s0 + 1, "]*tau1[", jc, "] + ",
+        v, "[", s0 + 2, "]*tau2[", jc, "]")
+    ))),
+
+  printf(fh, "#include <float.h> ~%"),
+  for line in assoc("include", sys) do printf(fh, "#include <~a> ~%", line),
+  printf(fh, "GKYL_CU_DH void ~a(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, ~%", funcNm),
+  printf(fh, "  const struct gkyl_wave_cell_geom *geom, ~%"),
+  printf(fh, "  double *~a_l, double *~a_c, double *~a_r)~%{ ~%", arr, arr, arr),
+  printf(fh, "  // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).~%"),
+  printf(fh, "  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.~%"),
+  printf(fh, "  // geom:                   Geometry on the left (*only works with Cartesian components*).~%"),
+  printf(fh, "  // ~a~%", assoc("doc", sys)),
+  printf(fh, "~%"),
+
+  printf(fh, "  const double *norm = geom->norm[~a]; ~%", dir-1),
+  printf(fh, "  const double *tau1 = geom->tau1[~a]; ~%", dir-1),
+  printf(fh, "  const double *tau2 = geom->tau2[~a]; ~%", dir-1),
+  printf(fh, "~%"),
+
+  for s in ["l", "c", "r"] do (
+    for k : 1 thru numEq do
+      printf(fh, "  double *~a_~a = &~a_~a[~a]; ~%", flds[k], s, arr, s, (k-1)*NC),
+    printf(fh, "~%")
+  ),
+
+  /* Cell averages of the three cells in the local frame. */
+  for s in ["l", "c", "r"] do (
+    printf(fh, "  double q_avg_~a[~a] = {0.0}; ~%", s, numEq),
+    for k : 1 thru numEq do
+      printf(fh, "  q_avg_~a[~a] = ~a_~a[0]; ~%", s, k-1, flds[k], s)
+  ),
+  for s in ["l", "c", "r"] do
+    printf(fh, "  double q_~a_local[~a] = {0.0}; ~%", s, numEq),
+  for s in ["l", "c", "r"] do
+    printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, q_avg_~a, q_~a_local); ~%", rot, s, s),
+  printf(fh, "~%"),
+
+  /* Slopes: limiter_fac times the differences of the cell averages, and the slope of the cell. */
+  for s in ["l", "c", "r"] do
+    printf(fh, "  double delta_~a[~a] = {0.0}; ~%", s, numEq),
+  for k : 1 thru numEq do
+    printf(fh, "  delta_l[~a] = limiter_fac*(q_c_local[~a] - q_l_local[~a]); ~%", k-1, k-1, k-1),
+  for k : 1 thru numEq do
+    printf(fh, "  delta_c[~a] = ~a_c[~a]; ~%", k-1, flds[k], dir),
+  for k : 1 thru numEq do
+    printf(fh, "  delta_r[~a] = limiter_fac*(q_r_local[~a] - q_c_local[~a]); ~%", k-1, k-1, k-1),
+  printf(fh, "  double delta_c_local[~a] = {0.0}; ~%", numEq),
+  printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); ~%", rot),
+  printf(fh, "~%"),
+
+  for line in setupLines() do printf(fh, "  ~a~%", line),
+  printf(fh, "~%"),
+
+  printf(fh, "  // Amplitudes of the three slopes. ~%"),
+  for s in [["amp_l", "delta_l"], ["amp_c", "delta_c_local"], ["amp_r", "delta_r"]] do
+    for line in ampLines(s[1], s[2]) do printf(fh, "  ~a~%", line),
+  printf(fh, "~%"),
+
+  printf(fh, "  // minmod of the three slopes of each amplitude (min + max form: no branch on the data) ~%"),
+  printf(fh, "  // and the part of the amplitude of the cell it removes. ~%"),
+  printf(fh, "  double da[~a]; ~%", numAmp),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numAmp),
+  printf(fh, "    const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); ~%"),
+  printf(fh, "    const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); ~%"),
+  printf(fh, "    da[i] = amp_c[i] - (fmax(amp_min, 0.0) + fmin(amp_max, 0.0)); ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  printf(fh, "  // The cell loses the eigenvectors times the removed amplitudes. ~%"),
+  printf(fh, "  const double dslope[~a] = {~a}; ~%", numEq, simplode(recomp("da"), ", ")),
+  for k : 1 thru numEq do
+    printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[k], dir, rotBack("dslope", k-1)),
+
+  if length(hiIdx) > 0 then (
+    printf(fh, "~%"),
+    printf(fh, "  // Amplitudes of the higher coefficients on the same eigenvectors. ~%"),
+    for m in hiIdx do (
+      printf(fh, "  double hi~a[~a] = {~a}; ~%", m, numEq,
+        simplode(makelist(sconcat(flds[k], "_c[", m, "]"), k, 1, numEq), ", ")),
+      printf(fh, "  double hi~a_local[~a] = {0.0}; ~%", m, numEq),
+      printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, hi~a, hi~a_local); ~%", rot, m, m),
+      for line in ampLines(sconcat("beta", m), sconcat("hi", m, "_local")) do printf(fh, "  ~a~%", line)
+    ),
+    printf(fh, "~%"),
+
+    if length(pureIdx) > 0 then
+      printf(fh, "  // Each pure higher amplitude (coordinate ~a alone) loses min(|beta|, ~a |da|). ~%",
+        varsC[dir], charLimHiFac),
+    if length(mixIdx) > 0 then (
+      printf(fh, "  // The mixed and transverse higher amplitudes of each wave lose the fraction ~%"),
+      printf(fh, "  // |da| / (|amp_c| + sum |beta|) of them. ~%"),
+      printf(fh, "  double frac[~a]; ~%", numAmp),
+      printf(fh, "  for (int i = 0; i < ~a; ++i) ~%", numAmp),
+      printf(fh, "    frac[i] = fabs(da[i])/fmax(fabs(amp_c[i]) + ~a, DBL_MIN); ~%",
+        simplode(makelist(sconcat("fabs(beta", m, "[i])"), m, mixIdx), " + "))
+    ),
+    for m in hiIdx do (
+      printf(fh, "  double dbeta~a[~a]; ~%", m, numAmp),
+      if member(m, pureIdx) then (
+        printf(fh, "  for (int i = 0; i < ~a; ++i) ~%", numAmp),
+        printf(fh, "    dbeta~a[i] = fmax(fmin(beta~a[i], ~a*fabs(da[i])), -~a*fabs(da[i])); ~%", m, m,
+          charLimHiFac, charLimHiFac)
+      )
+      else
+        printf(fh, "  for (int i = 0; i < ~a; ++i) dbeta~a[i] = frac[i]*beta~a[i]; ~%", numAmp, m, m),
+      printf(fh, "  const double dhi~a[~a] = {~a}; ~%", m, numEq, simplode(recomp(sconcat("dbeta", m)), ", ")),
+      for k : 1 thru numEq do
+        printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[k], m, rotBack(sconcat("dhi", m), k-1))
+    )
+  ),
+  printf(fh, "} ~%")
+)$
