@@ -5,7 +5,6 @@
    kernels cannot drift apart:
      maxwellVolKernels()           -> ms-maxwell-vol.mac
      maxwellSurfKernels()          -> ms-maxwell-surf.mac
-     maxwellBoundarySurfKernels()  -> ms-maxwell-boundary-surf.mac
      emVarsKernels()               -> ms-em-vars.mac
      emDivBKernels()               -> ms-em-div-b.mac
      emVarsLimiterKernels()        -> ms-em-vars-limiter.mac
@@ -49,26 +48,17 @@ maxwellVolKernels() := block([out, cs, b, c, p],
   out
 )$
 
-/* Surface terms of Maxwell's equations. */
+/* Surface terms of Maxwell's equations: the numerical flux of an interface and the surface
+   increments of a cell from the stored fluxes of its two faces. */
 maxwellSurfKernels() := block([out, cs, b, c, p, dir, clab],
   out : [],
   clab : ["x", "y", "z"],
   for cs in maxwellConfSpaces() do (
     [b, c, p] : cs,
-    for dir : 1 thru c do
+    for dir : 1 thru c do (
+      out : endcons(["flux_surf", maxwellName("maxwell_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
       out : endcons(["surf", maxwellName("maxwell_surf", clab[dir], c, b, p), dir, c, b, p], out)
-  ),
-  out
-)$
-
-/* Boundary-flux (absorbing) updates of the skin cells. */
-maxwellBoundarySurfKernels() := block([out, cs, b, c, p, dir, clab],
-  out : [],
-  clab : ["x", "y", "z"],
-  for cs in maxwellConfSpaces() do (
-    [b, c, p] : cs,
-    for dir : 1 thru c do
-      out : endcons(["boundary_surf", maxwellName("maxwell_boundary_surf", clab[dir], c, b, p), dir, c, b, p], out)
+    )
   ),
   out
 )$

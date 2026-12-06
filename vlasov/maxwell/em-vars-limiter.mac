@@ -6,8 +6,14 @@ load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$
 fpprec : 24$
 
+/* The flux Jacobian of Maxwell's equations along the normal of a face (local frame [E_n, E_t1, E_t2,
+   B_n, B_t1, B_t2, phi, psi]) is constant and splits into four pairs with fixed eigenvectors, whatever
+   the speeds of the cleaning waves: (B_n, psi), (E_n, phi), (E_t1, B_t2) and (E_t2, B_t1). A slope is
+   the sum of eight characteristic amplitudes (those of the Roe waves of the wave equation object
+   wv_maxwell) times these eigenvectors, so the three slopes of a cell are limited through their
+   amplitudes: minmod(k x, k y, k z) = k minmod(x, y, z). */
 calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
-  [varsC, bC, NC],
+  [varsC, bC, NC, flds, s, k, j, ampExpr, slopeExpr, ampsOfComp, fl],
 
   kill(varsC, bC),
 
@@ -16,6 +22,8 @@ calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
 
   /* Number of basis monomials. */
   NC : length(bC),
+
+  flds : ["ex", "ey", "ez", "bx", "by", "bz", "phi", "psi"],
 
   printf(fh, "#include <gkyl_maxwell_kernels.h> ~%"),
   printf(fh, "GKYL_CU_DH void ~a(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, 
@@ -30,109 +38,39 @@ calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "  const double *norm = geom->norm[~a]; ~%", dir-1),
   printf(fh, "  const double *tau1 = geom->tau1[~a]; ~%", dir-1),
   printf(fh, "  const double *tau2 = geom->tau2[~a]; ~%", dir-1),
+  printf(fh, "  const double c = container_of(wv_eqn, struct wv_maxwell, eqn)->c; ~%"),
+  printf(fh, "  const double rc = 1.0/c; ~%"),
   printf(fh, "~%"),
 
-  printf(fh, "  double *ex_l = &em_l[~a]; ~%", 0*NC),
-  printf(fh, "  double *ey_l = &em_l[~a]; ~%", 1*NC),
-  printf(fh, "  double *ez_l = &em_l[~a]; ~%", 2*NC),
-  printf(fh, "  double *bx_l = &em_l[~a]; ~%", 3*NC),
-  printf(fh, "  double *by_l = &em_l[~a]; ~%", 4*NC),
-  printf(fh, "  double *bz_l = &em_l[~a]; ~%", 5*NC),
-  printf(fh, "  double *phi_l = &em_l[~a]; ~%", 6*NC),
-  printf(fh, "  double *psi_l = &em_l[~a]; ~%", 7*NC),
-  printf(fh, "~%"),
-
-  printf(fh, "  double *ex_c = &em_c[~a]; ~%", 0*NC),
-  printf(fh, "  double *ey_c = &em_c[~a]; ~%", 1*NC),
-  printf(fh, "  double *ez_c = &em_c[~a]; ~%", 2*NC),
-  printf(fh, "  double *bx_c = &em_c[~a]; ~%", 3*NC),
-  printf(fh, "  double *by_c = &em_c[~a]; ~%", 4*NC), 
-  printf(fh, "  double *bz_c = &em_c[~a]; ~%", 5*NC),
-  printf(fh, "  double *phi_c = &em_c[~a]; ~%", 6*NC),
-  printf(fh, "  double *psi_c = &em_c[~a]; ~%", 7*NC),  
-  printf(fh, "~%"),
-
-  printf(fh, "  double *ex_r = &em_r[~a]; ~%", 0*NC),
-  printf(fh, "  double *ey_r = &em_r[~a]; ~%", 1*NC),
-  printf(fh, "  double *ez_r = &em_r[~a]; ~%", 2*NC),
-  printf(fh, "  double *bx_r = &em_r[~a]; ~%", 3*NC),
-  printf(fh, "  double *by_r = &em_r[~a]; ~%", 4*NC),
-  printf(fh, "  double *bz_r = &em_r[~a]; ~%", 5*NC),
-  printf(fh, "  double *phi_r = &em_r[~a]; ~%", 6*NC),
-  printf(fh, "  double *psi_r = &em_r[~a]; ~%", 7*NC),
-  printf(fh, "~%"),
+  for s in ["l", "c", "r"] do (
+    for k : 1 thru 8 do
+      printf(fh, "  double *~a_~a = &em_~a[~a]; ~%", flds[k], s, s, (k-1)*NC),
+    printf(fh, "~%")
+  ),
 
   /* State vector from cell averages on left, center, and right */
-  printf(fh, "  double q_avg_l[8] = {0.0}; ~%"),
-  printf(fh, "  q_avg_l[0] = ex_l[0]; ~%"),
-  printf(fh, "  q_avg_l[1] = ey_l[0]; ~%"),
-  printf(fh, "  q_avg_l[2] = ez_l[0]; ~%"),
-  printf(fh, "  q_avg_l[3] = bx_l[0]; ~%"),
-  printf(fh, "  q_avg_l[4] = by_l[0]; ~%"),
-  printf(fh, "  q_avg_l[5] = bz_l[0]; ~%"),
-  printf(fh, "  q_avg_l[6] = phi_l[0]; ~%"),
-  printf(fh, "  q_avg_l[7] = psi_l[0]; ~%"),
-
-  printf(fh, "  double q_avg_c[8] = {0.0}; ~%"),
-  printf(fh, "  q_avg_c[0] = ex_c[0]; ~%"),
-  printf(fh, "  q_avg_c[1] = ey_c[0]; ~%"),
-  printf(fh, "  q_avg_c[2] = ez_c[0]; ~%"),
-  printf(fh, "  q_avg_c[3] = bx_c[0]; ~%"),
-  printf(fh, "  q_avg_c[4] = by_c[0]; ~%"),
-  printf(fh, "  q_avg_c[5] = bz_c[0]; ~%"),
-  printf(fh, "  q_avg_c[6] = phi_c[0]; ~%"),
-  printf(fh, "  q_avg_c[7] = psi_c[0]; ~%"),
-
-  printf(fh, "  double q_avg_r[8] = {0.0}; ~%"),
-  printf(fh, "  q_avg_r[0] = ex_r[0]; ~%"),
-  printf(fh, "  q_avg_r[1] = ey_r[0]; ~%"),
-  printf(fh, "  q_avg_r[2] = ez_r[0]; ~%"),
-  printf(fh, "  q_avg_r[3] = bx_r[0]; ~%"),
-  printf(fh, "  q_avg_r[4] = by_r[0]; ~%"),
-  printf(fh, "  q_avg_r[5] = bz_r[0]; ~%"),
-  printf(fh, "  q_avg_r[6] = phi_r[0]; ~%"),
-  printf(fh, "  q_avg_r[7] = psi_r[0]; ~%"),
+  for s in ["l", "c", "r"] do (
+    printf(fh, "  double q_avg_~a[8] = {0.0}; ~%", s),
+    for k : 1 thru 8 do
+      printf(fh, "  q_avg_~a[~a] = ~a_~a[0]; ~%", s, k-1, flds[k], s)
+  ),
 
   /* Rotate to local coordinates */
-  printf(fh, "  double q_l_local[8] = {0.0}; ~%"),
-  printf(fh, "  double q_c_local[8] = {0.0}; ~%"),
-  printf(fh, "  double q_r_local[8] = {0.0}; ~%"),
-  printf(fh, "  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_l, q_l_local); ~%"),
-  printf(fh, "  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_c, q_c_local); ~%"),
-  printf(fh, "  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_r, q_r_local); ~%"),
+  for s in ["l", "c", "r"] do
+    printf(fh, "  double q_~a_local[8] = {0.0}; ~%", s),
+  for s in ["l", "c", "r"] do
+    printf(fh, "  rot_to_local(wv_eqn, tau1, tau2, norm, q_avg_~a, q_~a_local); ~%", s, s),
   printf(fh, "~%"),
 
-  /* Compute jumps for calculating fluctuations */
-  printf(fh, "  double delta_l[8] = {0.0}; ~%"),
-  printf(fh, "  double delta_c[8] = {0.0}; ~%"),
-  printf(fh, "  double delta_r[8] = {0.0}; ~%"),
-
-  printf(fh, "  delta_l[0] = limiter_fac*(q_c_local[0] - q_l_local[0]); ~%"),
-  printf(fh, "  delta_l[1] = limiter_fac*(q_c_local[1] - q_l_local[1]); ~%"),
-  printf(fh, "  delta_l[2] = limiter_fac*(q_c_local[2] - q_l_local[2]); ~%"),
-  printf(fh, "  delta_l[3] = limiter_fac*(q_c_local[3] - q_l_local[3]); ~%"),
-  printf(fh, "  delta_l[4] = limiter_fac*(q_c_local[4] - q_l_local[4]); ~%"),
-  printf(fh, "  delta_l[5] = limiter_fac*(q_c_local[5] - q_l_local[5]); ~%"),
-  printf(fh, "  delta_l[6] = limiter_fac*(q_c_local[6] - q_l_local[6]); ~%"),
-  printf(fh, "  delta_l[7] = limiter_fac*(q_c_local[7] - q_l_local[7]); ~%"),
-
-  printf(fh, "  delta_c[0] = ex_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[1] = ey_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[2] = ez_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[3] = bx_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[4] = by_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[5] = bz_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[6] = phi_c[~a]; ~%", dir),
-  printf(fh, "  delta_c[7] = psi_c[~a]; ~%", dir),
-
-  printf(fh, "  delta_r[0] = limiter_fac*(q_r_local[0] - q_c_local[0]); ~%"),
-  printf(fh, "  delta_r[1] = limiter_fac*(q_r_local[1] - q_c_local[1]); ~%"),
-  printf(fh, "  delta_r[2] = limiter_fac*(q_r_local[2] - q_c_local[2]); ~%"),
-  printf(fh, "  delta_r[3] = limiter_fac*(q_r_local[3] - q_c_local[3]); ~%"),
-  printf(fh, "  delta_r[4] = limiter_fac*(q_r_local[4] - q_c_local[4]); ~%"), 
-  printf(fh, "  delta_r[5] = limiter_fac*(q_r_local[5] - q_c_local[5]); ~%"),
-  printf(fh, "  delta_r[6] = limiter_fac*(q_r_local[6] - q_c_local[6]); ~%"),
-  printf(fh, "  delta_r[7] = limiter_fac*(q_r_local[7] - q_c_local[7]); ~%"),
+  /* Slopes: limiter_fac times the differences of the cell averages, and the slope of the cell */
+  for s in ["l", "c", "r"] do
+    printf(fh, "  double delta_~a[8] = {0.0}; ~%", s),
+  for k : 1 thru 8 do
+    printf(fh, "  delta_l[~a] = limiter_fac*(q_c_local[~a] - q_l_local[~a]); ~%", k-1, k-1, k-1),
+  for k : 1 thru 8 do
+    printf(fh, "  delta_c[~a] = ~a_c[~a]; ~%", k-1, flds[k], dir),
+  for k : 1 thru 8 do
+    printf(fh, "  delta_r[~a] = limiter_fac*(q_r_local[~a] - q_c_local[~a]); ~%", k-1, k-1, k-1),
   printf(fh, "~%"),
 
   /* Rotate the slopes into the local coordinate system */
@@ -140,49 +78,65 @@ calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "  rot_to_local(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); ~%"),
   printf(fh, "~%"),
 
-  /* Compute local waves and speeds at interface */
-  printf(fh, "  double waves_slope_l[48] = {0.0}; ~%"),
-  printf(fh, "  double waves_slope_c[48] = {0.0}; ~%"),  
-  printf(fh, "  double waves_slope_r[48] = {0.0}; ~%"),  
-  printf(fh, "  double speeds[6] = {0.0}; ~%"),
-  printf(fh, "  double my_max_speed_l = wave(wv_eqn, GKYL_WV_HIGH_ORDER_FLUX, delta_l, q_c_local, q_c_local, 1.0, 1.0, waves_slope_l, speeds); ~%"),
-  printf(fh, "  double my_max_speed_c = wave(wv_eqn, GKYL_WV_HIGH_ORDER_FLUX, delta_c_local, q_c_local, q_c_local, 1.0, 1.0, waves_slope_c, speeds); ~%"),
-  printf(fh, "  double my_max_speed_r = wave(wv_eqn, GKYL_WV_HIGH_ORDER_FLUX, delta_r, q_c_local, q_c_local, 1.0, 1.0, waves_slope_r, speeds); ~%"), 
+  /* Characteristic amplitudes (a1 ... a8 of the Roe waves of wv_maxwell): [B_n - psi/c, B_n + psi/c,
+     E_n - c phi, E_n + c phi, E_t1 - c B_t2, E_t1 + c B_t2, E_t2 - c B_t1, E_t2 + c B_t1] / 2. */
+  ampExpr : lambda([d], [
+    sconcat("0.5*(", d, "[3] - rc*", d, "[7])"),
+    sconcat("0.5*(", d, "[3] + rc*", d, "[7])"),
+    sconcat("0.5*(", d, "[0] - c*", d, "[6])"),
+    sconcat("0.5*(", d, "[0] + c*", d, "[6])"),
+    sconcat("0.5*(", d, "[1] - c*", d, "[5])"),
+    sconcat("0.5*(", d, "[1] + c*", d, "[5])"),
+    sconcat("0.5*(", d, "[2] - c*", d, "[4])"),
+    sconcat("0.5*(", d, "[2] + c*", d, "[4])")]),
+  printf(fh, "  // Characteristic amplitudes of the three slopes: those of the Roe waves of wv_maxwell, ~%"),
+  printf(fh, "  // [B_n - psi/c, B_n + psi/c, E_n - c phi, E_n + c phi, E_t1 - c B_t2, E_t1 + c B_t2, ~%"),
+  printf(fh, "  // E_t2 - c B_t1, E_t2 + c B_t1]/2 in the local frame. ~%"),
+  for s in [["l", "delta_l"], ["c", "delta_c_local"], ["r", "delta_r"]] do block([e : ampExpr(s[2])],
+    printf(fh, "  const double amp_~a[8] = {~a, ~a, ~%", s[1], e[1], e[2]),
+    printf(fh, "    ~a, ~a, ~%", e[3], e[4]),
+    printf(fh, "    ~a, ~a, ~%", e[5], e[6]),
+    printf(fh, "    ~a, ~a}; ~%", e[7], e[8])
+  ),
   printf(fh, "~%"),
 
-  printf(fh, "  double mm[48] = {0.0}; ~%"),
-  printf(fh, "  double slope[8] = {0.0}; ~%"), 
-
-  printf(fh, "  for (int i = 0; i < 6; ++i) { ~%"),
-
-  printf(fh, "    mm[8*i] = gkyl_minmod(waves_slope_c[8*i], waves_slope_l[8*i], waves_slope_r[8*i]); ~%"), 
-  printf(fh, "    mm[8*i+1] = gkyl_minmod(waves_slope_c[8*i+1], waves_slope_l[8*i+1], waves_slope_r[8*i+1]); ~%"), 
-  printf(fh, "    mm[8*i+2] = gkyl_minmod(waves_slope_c[8*i+2], waves_slope_l[8*i+2], waves_slope_r[8*i+2]); ~%"),
-  printf(fh, "    mm[8*i+3] = gkyl_minmod(waves_slope_c[8*i+3], waves_slope_l[8*i+3], waves_slope_r[8*i+3]); ~%"), 
-  printf(fh, "    mm[8*i+4] = gkyl_minmod(waves_slope_c[8*i+4], waves_slope_l[8*i+4], waves_slope_r[8*i+4]); ~%"), 
-  printf(fh, "    mm[8*i+5] = gkyl_minmod(waves_slope_c[8*i+5], waves_slope_l[8*i+5], waves_slope_r[8*i+5]); ~%"),
-  printf(fh, "    mm[8*i+6] = gkyl_minmod(waves_slope_c[8*i+6], waves_slope_l[8*i+6], waves_slope_r[8*i+6]); ~%"), 
-  printf(fh, "    mm[8*i+7] = gkyl_minmod(waves_slope_c[8*i+7], waves_slope_l[8*i+7], waves_slope_r[8*i+7]); ~%"), 
-  printf(fh, "    slope[0] += mm[8*i]; ~%"), 
-  printf(fh, "    slope[1] += mm[8*i+1]; ~%"), 
-  printf(fh, "    slope[2] += mm[8*i+2]; ~%"), 
-  printf(fh, "    slope[3] += mm[8*i+3]; ~%"), 
-  printf(fh, "    slope[4] += mm[8*i+4]; ~%"), 
-  printf(fh, "    slope[5] += mm[8*i+5]; ~%"), 
-  printf(fh, "    slope[6] += mm[8*i+6]; ~%"), 
-  printf(fh, "    slope[7] += mm[8*i+7]; ~%"), 
+  /* minmod without data-dependent branches: the smallest of three values of one sign, else zero. */
+  printf(fh, "  // minmod of the three slopes of each amplitude (min + max form: no branch on the data), ~%"),
+  printf(fh, "  // its change of the slope of the cell and the size of the three slopes. ~%"),
+  printf(fh, "  double mm[8], amp_change[8], amp_size[8]; ~%"),
+  printf(fh, "  for (int i = 0; i < 8; ++i) { ~%"),
+  printf(fh, "    const double amp_min = fmin(fmin(amp_c[i], amp_l[i]), amp_r[i]); ~%"),
+  printf(fh, "    const double amp_max = fmax(fmax(amp_c[i], amp_l[i]), amp_r[i]); ~%"),
+  printf(fh, "    mm[i] = fmax(amp_min, 0.0) + fmin(amp_max, 0.0); ~%"),
+  printf(fh, "    amp_change[i] = fabs(mm[i] - amp_c[i]); ~%"),
+  printf(fh, "    amp_size[i] = fabs(amp_c[i]) + fabs(amp_l[i]) + fabs(amp_r[i]); ~%"),
   printf(fh, "  } ~%"),
   printf(fh, "~%"),
-  
-  printf(fh, "  // Rotate limited slope back to global coordinates ~%"), 
-  printf(fh, "  ex_c[~a] = slope[0]*norm[0] + slope[1]*tau1[0] + slope[2]*tau2[0]; ~%", dir), 
-  printf(fh, "  ey_c[~a] = slope[0]*norm[1] + slope[1]*tau1[1] + slope[2]*tau2[1]; ~%", dir), 
-  printf(fh, "  ez_c[~a] = slope[0]*norm[2] + slope[1]*tau1[2] + slope[2]*tau2[2]; ~%", dir), 
-  printf(fh, "  bx_c[~a] = slope[3]*norm[0] + slope[4]*tau1[0] + slope[5]*tau2[0]; ~%", dir), 
-  printf(fh, "  by_c[~a] = slope[3]*norm[1] + slope[4]*tau1[1] + slope[5]*tau2[1]; ~%", dir), 
-  printf(fh, "  bz_c[~a] = slope[3]*norm[2] + slope[4]*tau1[2] + slope[5]*tau2[2]; ~%", dir), 
-  printf(fh, "  phi_c[~a] = slope[6]; ~%", dir), 
-  printf(fh, "  psi_c[~a] = slope[7]; ~%", dir), 
+
+  /* Limited slope in the local frame: the eigenvectors times the limited amplitudes. */
+  slopeExpr : [
+    "mm[2] + mm[3]",
+    "mm[4] + mm[5]",
+    "mm[6] + mm[7]",
+    "mm[0] + mm[1]",
+    "(mm[7] - mm[6])*rc",
+    "(mm[5] - mm[4])*rc",
+    "(mm[3] - mm[2])*rc",
+    "(mm[1] - mm[0])*c"],
+  printf(fh, "  double slope[8]; ~%"),
+  for k : 1 thru 8 do
+    printf(fh, "  slope[~a] = ~a; ~%", k-1, slopeExpr[k]),
+  printf(fh, "~%"),
+
+  printf(fh, "  // Rotate limited slope back to global coordinates ~%"),
+  printf(fh, "  ex_c[~a] = slope[0]*norm[0] + slope[1]*tau1[0] + slope[2]*tau2[0]; ~%", dir),
+  printf(fh, "  ey_c[~a] = slope[0]*norm[1] + slope[1]*tau1[1] + slope[2]*tau2[1]; ~%", dir),
+  printf(fh, "  ez_c[~a] = slope[0]*norm[2] + slope[1]*tau1[2] + slope[2]*tau2[2]; ~%", dir),
+  printf(fh, "  bx_c[~a] = slope[3]*norm[0] + slope[4]*tau1[0] + slope[5]*tau2[0]; ~%", dir),
+  printf(fh, "  by_c[~a] = slope[3]*norm[1] + slope[4]*tau1[1] + slope[5]*tau2[1]; ~%", dir),
+  printf(fh, "  bz_c[~a] = slope[3]*norm[2] + slope[4]*tau1[2] + slope[5]*tau2[2]; ~%", dir),
+  printf(fh, "  phi_c[~a] = slope[6]; ~%", dir),
+  printf(fh, "  psi_c[~a] = slope[7]; ~%", dir),
 
   if (polyOrder > 1 or cdim > 1) then (
     /* The higher coefficients of a component are dropped when the limiter changed its slope.
@@ -190,20 +144,19 @@ calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
        E or B drops the higher coefficients of the global components it projects onto. */
     /* A component counts as limited when the slopes of its waves changed by more than round-off:
        the summed change against the size of the component (its averages in the three cells) plus
-       the summed size of its slopes there. */
+       the summed size of its slopes there. Each component has two amplitudes, with the weight of
+       the component in their eigenvectors (1, c or 1/c). */
+    ampsOfComp : [[2, 3, ""], [4, 5, ""], [6, 7, ""], [0, 1, ""],
+                  [6, 7, "rc*"], [4, 5, "rc*"], [2, 3, "rc*"], [0, 1, "c*"]],
     printf(fh, "  // Components (in the local frame) whose slope the limiter changed by more than round-off: ~%"),
     printf(fh, "  // the change summed over the waves against the size of the component and of its slopes in ~%"),
     printf(fh, "  // the three cells. ~%"),
-    printf(fh, "  int is_limited[8] = {0}; ~%"),
-    printf(fh, "  for (int k = 0; k < 8; ++k) { ~%"),
-    printf(fh, "    double slope_change = 0.0; ~%"),
-    printf(fh, "    double slope_size = fabs(q_l_local[k]) + fabs(q_c_local[k]) + fabs(q_r_local[k]); ~%"),
-    printf(fh, "    for (int i = 0; i < 6; ++i) { ~%"),
-    printf(fh, "      slope_change += fabs(mm[8*i+k] - waves_slope_c[8*i+k]); ~%"),
-    printf(fh, "      slope_size += fabs(waves_slope_c[8*i+k]) + fabs(waves_slope_l[8*i+k]) + fabs(waves_slope_r[8*i+k]); ~%"),
-    printf(fh, "    } ~%"),
-    printf(fh, "    is_limited[k] = slope_change > 1.0e-12*slope_size; ~%"),
-    printf(fh, "  } ~%"),
+    printf(fh, "  int is_limited[8]; ~%"),
+    for k : 1 thru 8 do block([a : ampsOfComp[k]],
+      printf(fh, "  is_limited[~a] = ~a(amp_change[~a] + amp_change[~a]) ~%", k-1, a[3], a[1], a[2]),
+      printf(fh, "    > 1.0e-12*(fabs(q_l_local[~a]) + fabs(q_c_local[~a]) + fabs(q_r_local[~a]) ~%", k-1, k-1, k-1),
+      printf(fh, "    + ~a(amp_size[~a] + amp_size[~a])); ~%", a[3], a[1], a[2])
+    ),
     printf(fh, "  // A limited local component of E or B drops the higher coefficients of the global ~%"),
     printf(fh, "  // components it projects onto. ~%"),
     printf(fh, "  int is_limited_ex = (is_limited[0] && norm[0] != 0.0) || (is_limited[1] && tau1[0] != 0.0) || (is_limited[2] && tau2[0] != 0.0); ~%"),
@@ -213,53 +166,11 @@ calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
     printf(fh, "  int is_limited_by = (is_limited[3] && norm[1] != 0.0) || (is_limited[4] && tau1[1] != 0.0) || (is_limited[5] && tau2[1] != 0.0); ~%"),
     printf(fh, "  int is_limited_bz = (is_limited[3] && norm[2] != 0.0) || (is_limited[4] && tau1[2] != 0.0) || (is_limited[5] && tau2[2] != 0.0); ~%"),
 
-    printf(fh, "  if (is_limited_ex) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    ex_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_ey) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    ey_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_ez) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    ez_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_bx) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    bx_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_by) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    by_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited_bz) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    bz_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited[6]) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    phi_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%"),
-
-    printf(fh, "  if (is_limited[7]) { ~%"),
-    for j : 1 thru (NC-1-cdim) do (
-      printf(fh, "    psi_c[~a] = 0.0; ~%", j+cdim)
-    ),
-    printf(fh, "  } ~%")
+    for fl in [["ex", "is_limited_ex"], ["ey", "is_limited_ey"], ["ez", "is_limited_ez"],
+               ["bx", "is_limited_bx"], ["by", "is_limited_by"], ["bz", "is_limited_bz"],
+               ["phi", "is_limited[6]"], ["psi", "is_limited[7]"]] do
+      for j : 1 thru (NC-1-cdim) do
+        printf(fh, "  ~a_c[~a] = ~a ? 0.0 : ~a_c[~a]; ~%", fl[1], j+cdim, fl[2], fl[1], j+cdim)
   ),
   printf(fh, "} ~%")
 )$

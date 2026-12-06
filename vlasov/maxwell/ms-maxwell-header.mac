@@ -9,12 +9,11 @@ load("util_maxima/kernel-declarations.mac")$
 maxwellSignatures : [
   ["vol", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx", "const double *jacob_pos",
     "const double *q", "double* GKYL_RESTRICT out"]]],
-  ["surf", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx", "const double *jacob_pos_l",
-    "const double *jacob_pos_c", "const double *jacob_pos_r", "const double *ql", "const double *qc", "const double *qr",
+  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom", "double tau",
+    "const double *jacob_pos_l", "const double *jacob_pos_r", "const double *em_l", "const double *em_r",
+    "double* GKYL_RESTRICT flux"]]],
+  ["surf", ["double", ["const double *w", "const double *dx", "const double *flux_l", "const double *flux_r",
     "double* GKYL_RESTRICT out"]]],
-  ["boundary_surf", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx",
-    "const double *jacob_pos_edge", "const double *jacob_pos_skin", "const int edge", "const double *qedge",
-    "const double *qskin", "double* GKYL_RESTRICT out"]]],
   ["calc_BB", ["void", ["const double *em", "double* GKYL_RESTRICT out"]]],
   ["set_bvar", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *BB"]]],
   ["copy_bvar", ["void", ["int count", "struct gkyl_nmat *x", "const double *em", "int* cell_avg_magB2",
@@ -49,8 +48,7 @@ printf(fh, "~%")$
 
 decorator : "GKYL_CU_DH "$
 for kl in [["Volume terms (maxwell/ms-maxwell-vol.mac).", maxwellVolKernels()],
-           ["Surface terms (maxwell/ms-maxwell-surf.mac).", maxwellSurfKernels()],
-           ["Boundary-flux updates (maxwell/ms-maxwell-boundary-surf.mac).", maxwellBoundarySurfKernels()],
+           ["Interface fluxes and surface terms (maxwell/ms-maxwell-surf.mac).", maxwellSurfKernels()],
            ["Magnetic unit vector and tensor, E x B velocity (maxwell/ms-em-vars.mac).", emVarsKernels()],
            ["div(b) and max(|b_i|) (maxwell/ms-em-div-b.mac).", emDivBKernels()],
            ["Slope limiter of the EM variables (maxwell/ms-em-vars-limiter.mac).", emVarsLimiterKernels()],

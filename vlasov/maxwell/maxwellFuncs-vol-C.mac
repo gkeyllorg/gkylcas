@@ -81,11 +81,13 @@ calcMaxwellVolUpdater(fh, funcNm, cdim, basisFun, polyOrder) := block(
     writeCIncrExprs1(lhs[m], vt),
     printf(fh, "~%")
   ),
+  /* The fastest wave is the light wave or a correction wave (speeds c chi and c gamma, chi and
+     gamma the factors of the speed of light). The waves travel in physical space, so the CFL uses
+     the physical cell length dx_phys = J_x,d * dx: cflFreq += speed/(J_x,d * dx). */
+  printf(fh, "  const double max_speed = meq->c*fmax(1.0, fmax(chi, gamma)); ~%"),
   printf(fh, "  double cflFreq = 0.0; ~%"),
   for d : 1 thru cdim do (
-    /* The light wave travels in physical space, so the CFL uses the physical
-       cell length dx_phys = J_x,d * dx: cflFreq += c/(J_x,d * dx). */
-    printf(fh, "  cflFreq += meq->c/dx[~a]*jacob_c~a_inv; ~%", d-1, clabels[d])
+    printf(fh, "  cflFreq += max_speed/dx[~a]*jacob_c~a_inv; ~%", d-1, clabels[d])
   ),
   
   printf(fh, "  return ~a*cflFreq; ~%", float(2*polyOrder+1)),
