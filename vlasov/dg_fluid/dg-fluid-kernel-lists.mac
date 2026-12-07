@@ -1,5 +1,6 @@
-/* The DG Euler and isothermal Euler kernels that exist: one list per
-   generating driver. iso selects the isothermal kernels.
+/* The DG Euler, isothermal Euler and special relativistic Euler kernels that
+   exist: one list per generating driver. iso selects the isothermal kernels,
+   ultraRel the special relativistic kernels of the ultra-relativistic gas.
      eulerVolKernels(iso)           -> ms-fluid-euler-vol.mac (Euler)
      eulerSurfKernels(iso)          -> ms-fluid-euler-surf.mac (Euler)
      eulerWallFluxKernels(iso)      -> ms-fluid-euler-wall-flux.mac (both)
@@ -10,18 +11,25 @@
      fluidUKernels()                -> ms-fluid-vars-u.mac
      fluidKEKernels()               -> ms-fluid-vars-ke.mac
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
+     srEulerKernels(ultraRel)       -> ms-fluid-sr-euler.mac (both)
+     grEulerKernels(ultraRel)       -> ms-fluid-gr-euler.mac (both)
    ms-fluid-iso-euler.mac generates the isothermal kernels of all but
    eulerWallFluxKernels; the flow velocity, kinetic energy and integrated
    variables do not read the energy and serve both systems. Each driver
    generates exactly its lists, and ms-fluid-euler-header.mac declares exactly
    them (gkyl_euler_kernels.h and gkyl_iso_euler_kernels.h), so the headers and
-   the kernels cannot drift apart. The special relativistic Euler and the
-   fluid-EM coupling kernels (ms-fluid-sr-euler.mac, ms-fluid-em-coupling.mac)
-   are declared by their own drivers, in the loop that generates them.
+   the kernels cannot drift apart. ms-fluid-sr-euler.mac generates the special
+   relativistic Euler kernels of its list and declares them, in the order of the
+   list, in gkyl_sr_euler_kernels.h and gkyl_sr_ultra_rel_euler_kernels.h;
+   ms-fluid-gr-euler.mac does the same for the general relativistic Euler
+   kernels, in gkyl_gr_euler_kernels.h and gkyl_gr_ultra_rel_euler_kernels.h. The
+   fluid-EM coupling kernels (ms-fluid-em-coupling.mac) are declared by their
+   own driver, in the loop that generates them.
 
    A kernel is the record [family, name, dir, c, basis, polyOrder, iso]: family
    selects the generating function and the declaration, dir the direction of a
-   surface or limiter kernel (0 for none). */
+   surface or limiter kernel (0 for none). The last entry of a special or
+   general relativistic Euler record is ultraRel. */
 
 /* Configuration spaces [basis, c, p]: Serendipity p = 1 to 3 in 1x and p = 1
    in 2x and 3x, tensor p = 2 in 2x. */
@@ -75,3 +83,42 @@ fluidPositivityKernels(iso) := sublist(fluidCellKernels([["positivity", fluidVar
 fluidUKernels() := fluidCellKernels([["u_set", "fluid_vars_u_set"], ["u_copy", "fluid_vars_u_copy"]], false)$
 fluidKEKernels() := fluidCellKernels([["ke", "fluid_vars_ke"]], false)$
 fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$
+
+/* Special relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
+   space the volume term and the vertex positivity limiter, then per direction
+   the interface flux and the surface increments. Name heads:
+   sr_[ultra_rel_]euler_<x> and fluid_vars_sr_[ultra_rel_]<x>. */
+srEulerHead(x, ultraRel) := sconcat("sr_", if ultraRel then "ultra_rel_" else "", "euler_", x)$
+srFluidVarsHead(x, ultraRel) := sconcat("fluid_vars_sr_", if ultraRel then "ultra_rel_" else "", x)$
+srEulerKernels(ultraRel) := block([out, c, cs, dir],
+  out : [],
+  for c : 1 thru 3 do (
+    cs : ["ser", c, 1],
+    out : endcons(fluidRecord("vol", srEulerHead("vol", ultraRel), 0, cs, ultraRel), out),
+    out : endcons(fluidRecord("positivity", srFluidVarsHead("positivity", ultraRel), 0, cs, ultraRel), out),
+    for dir : 1 thru c do (
+      out : endcons(fluidRecord("flux_surf", srEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out),
+      out : endcons(fluidRecord("surf", srEulerHead("surf", ultraRel), dir, cs, ultraRel), out)
+    )
+  ),
+  out
+)$
+
+/* General relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
+   space the volume term (with the geometric source) and the positivity limiter,
+   then per direction the interface flux. The surface increments are those of the
+   special relativistic kernels. Name heads: gr_[ultra_rel_]euler_<x> and
+   fluid_vars_gr_[ultra_rel_]<x>. */
+grEulerHead(x, ultraRel) := sconcat("gr_", if ultraRel then "ultra_rel_" else "", "euler_", x)$
+grFluidVarsHead(x, ultraRel) := sconcat("fluid_vars_gr_", if ultraRel then "ultra_rel_" else "", x)$
+grEulerKernels(ultraRel) := block([out, c, cs, dir],
+  out : [],
+  for c : 1 thru 3 do (
+    cs : ["ser", c, 1],
+    out : endcons(fluidRecord("vol", grEulerHead("vol", ultraRel), 0, cs, ultraRel), out),
+    out : endcons(fluidRecord("positivity", grFluidVarsHead("positivity", ultraRel), 0, cs, ultraRel), out),
+    for dir : 1 thru c do
+      out : endcons(fluidRecord("flux_surf", grEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out)
+  ),
+  out
+)$

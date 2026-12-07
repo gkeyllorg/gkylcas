@@ -1,0 +1,61 @@
+load("vlasov/dg_fluid/fluid-gr-euler.mac")$
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
+load(stringproc)$
+/* This script generates the kernels of the DG general relativistic Euler equations, p = 1 (see
+   fluid-gr-euler.mac), for the gas with a rest-mass density and for the ultra-relativistic gas,
+   and their headers gkyl_gr_euler_kernels.h and gkyl_gr_ultra_rel_euler_kernels.h. Each header
+   declares the kernels of the list grEulerKernels (dg-fluid-kernel-lists.mac) that the loop
+   generates, in the order of the list. The physics (equation of state, primitive recovery,
+   Riemann solvers, rotations, coordinate fluxes, geometric source) is that of the wave equation
+   objects and of the source updater, in moments/zero/gkyl_wv_gr_euler_priv.h,
+   moments/zero/gkyl_wv_gr_ultra_rel_euler_priv.h and moments/zero/gkyl_gr_euler_source_priv.h,
+   which the headers include. */
+
+deco : "GKYL_CU_DH "$
+
+/* Return type and arguments of each kernel family. */
+grEulerSignatures : [
+  ["vol", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_node_geom *geom", "const double *prim",
+    "const double *fluid", "double* GKYL_RESTRICT out"]]],
+  ["positivity", ["int", ["double eps", "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_node_geom *geom",
+    "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
+    "double* GKYL_RESTRICT fluid"]]],
+  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_face_frame *frame",
+    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]]
+]$
+
+for ultraRel in [false, true] do block([fhH, prevCdim, k],
+  fhH : openw(sconcat("~/max-out/gkyl_", grEulerPrefix(ultraRel), "_kernels.h")),
+  printf(fhH, "#pragma once ~%"),
+  printf(fhH, "#include <math.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_gr_euler_source_priv.h> ~%"),
+  printf(fhH, "#include <gkyl_gr_metric_point.h> ~%"),
+  printf(fhH, "#include <gkyl_wv_eqn.h> ~%"),
+  printf(fhH, "#include <gkyl_wv_~a_priv.h> ~%", grEulerPrefix(ultraRel)),
+  printf(fhH, "#include <gkyl_util.h> ~%"),
+  printf(fhH, "EXTERN_C_BEG ~%"),
+  printf(fhH, "~%"),
+
+  /* One kernel file and one declaration per record; a blank line closes the block of each
+     configuration space. */
+  prevCdim : 0,
+  for k in grEulerKernels(ultraRel) do block([fam, name, dir, cdim, basisFun, polyOrder, isUltraRel, fh, sig],
+    [fam, name, dir, cdim, basisFun, polyOrder, isUltraRel] : k,
+    if (prevCdim # 0 and cdim # prevCdim) then printf(fhH, "~%"),
+    prevCdim : cdim,
+    disp(name),
+    fh : openw(sconcat("~/max-out/", name, ".c")),
+    if (fam = "vol") then calcGrEulerVol(fh, name, cdim, basisFun, isUltraRel)
+    elseif (fam = "positivity") then calcFluidGrPositivity(fh, name, cdim, isUltraRel)
+    elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel, true)
+    else error("ms-fluid-gr-euler: unknown kernel family ", fam),
+    close(fh),
+    sig : assoc(fam, grEulerSignatures),
+    printf(fhH, "~a~a ~a(~{~a~^, ~}); ~%", deco, sig[1], name, sig[2])
+  ),
+  printf(fhH, "~%"),
+  printf(fhH, "EXTERN_C_END ~%"),
+  close(fhH)
+)$

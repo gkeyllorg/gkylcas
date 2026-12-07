@@ -1,69 +1,76 @@
 load("vlasov/dg_fluid/fluid-sr-euler.mac")$
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load(stringproc)$
 /* This script generates the kernels of the DG special relativistic Euler equations, p = 1 (see
-   fluid-sr-euler.mac), and their header gkyl_sr_euler_kernels.h. The physics (equation of state,
-   primitive recovery, Riemann solvers, rotations) is that of the wave equation object, in
-   moments/zero/gkyl_wv_sr_euler_priv.h, which the header includes. */
+   fluid-sr-euler.mac), for the gas with a rest-mass density and for the ultra-relativistic gas,
+   and their headers gkyl_sr_euler_kernels.h and gkyl_sr_ultra_rel_euler_kernels.h. Each header
+   declares the kernels of the list srEulerKernels (dg-fluid-kernel-lists.mac) that the loop
+   generates, in the order of the list. The physics (equation of state, primitive recovery,
+   Riemann solvers, rotations) is that of the wave equation objects, in
+   moments/zero/gkyl_wv_sr_euler_priv.h and moments/zero/gkyl_wv_sr_ultra_rel_euler_priv.h, which
+   the headers include. */
 
-/* ...... USER INPUTS........ */
-minCdim : 1$
-maxCdim : 3$
-/* ...... END OF USER INPUTS........ */
-
-clabels : ["x", "y", "z"]$
 deco : "GKYL_CU_DH "$
 
-fhH : openw("~/max-out/gkyl_sr_euler_kernels.h")$
-printf(fhH, "#pragma once ~%")$
-printf(fhH, "#include <math.h> ~%")$
-printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%")$
-printf(fhH, "#include <gkyl_wave_geom.h> ~%")$
-printf(fhH, "#include <gkyl_wv_eqn.h> ~%")$
-printf(fhH, "#include <gkyl_wv_sr_euler_priv.h> ~%")$
-printf(fhH, "#include <gkyl_util.h> ~%")$
-printf(fhH, "EXTERN_C_BEG ~%")$
-printf(fhH, "~%")$
-printf(fhH, "// Largest |lambda| along direction d of a state with velocity component v_d, |v|^2 = v2 and ~%")$
-printf(fhH, "// sound speed squared c2: (|v_d| (1 - c2) + c sqrt((1 - v2)(1 - v_d^2 - c2 v_t^2)))/(1 - v2 c2), ~%")$
-printf(fhH, "// with 1 - v2 floored at 0 and the result capped at the speed of light. ~%")$
-printf(fhH, "GKYL_CU_DH static inline double ~%")$
-printf(fhH, "sr_euler_max_speed_dir(double vd, double v2, double c2) ~%")$
-printf(fhH, "{ ~%")$
-printf(fhH, "  const double winv2 = fmax(1.0 - v2, 0.0), vt2 = v2 - vd*vd; ~%")$
-printf(fhH, "  const double rad = sqrt(c2*winv2*(winv2 + vt2*(1.0 - c2))); ~%")$
-printf(fhH, "  const double den = (1.0 - c2) + c2*winv2; ~%")$
-printf(fhH, "  return den > 0.0 ? fmin((fabs(vd)*(1.0 - c2) + rad)/den, 1.0) : 1.0; ~%")$
-printf(fhH, "} ~%")$
-printf(fhH, "~%")$
+/* Return type and arguments of each kernel family. The volume term of the ultra-relativistic
+   gas reads the adiabatic index. */
+srEulerSignatures(ultraRel) := [
+  ["vol", ["double", append(["const double *w", "const double *dxv", "const double *jacob_pos"],
+    if ultraRel then ["double gas_gamma"] else [],
+    ["const double *prim", "const double *fluid", "double* GKYL_RESTRICT out"])]],
+  ["positivity", ["int", ["double eps", "double* GKYL_RESTRICT fluid"]]],
+  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
+    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
+  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]]
+]$
 
-for d : minCdim thru maxCdim do (
-  disp(printf(false, "Creating SR Euler kernels ser ~axp1", d)),
-  suffix : sconcat("_", d, "x_ser_p1"),
-
-  /* Volume term. */
-  fh : openw(sconcat("~/max-out/sr_euler_vol", suffix, ".c")),
-  calcSrEulerVol(fh, sconcat("sr_euler_vol", suffix), d, "ser"),
-  close(fh),
-  printf(fhH, "~adouble sr_euler_vol~a(const double *w, const double *dxv, const double *jacob_pos, const double *prim, const double *fluid, double* GKYL_RESTRICT out); ~%", deco, suffix),
-
-  /* Vertex positivity limiter. */
-  fh : openw(sconcat("~/max-out/fluid_vars_sr_positivity", suffix, ".c")),
-  calcFluidSrPositivity(fh, sconcat("fluid_vars_sr_positivity", suffix), d),
-  close(fh),
-  printf(fhH, "~aint fluid_vars_sr_positivity~a(double eps, double* GKYL_RESTRICT fluid); ~%", deco, suffix),
-
-  /* Surface terms: the numerical flux of an interface and the increments of a cell. */
-  for dir : 1 thru d do (
-    fh : openw(sconcat("~/max-out/sr_euler_flux_surf", clabels[dir], suffix, ".c")),
-    calcSrEulerFluxSurf(dir, fh, sconcat("sr_euler_flux_surf", clabels[dir], suffix), d, "ser"),
-    close(fh),
-    printf(fhH, "~avoid sr_euler_flux_surf~a~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux); ~%", deco, clabels[dir], suffix),
-    fh : openw(sconcat("~/max-out/sr_euler_surf", clabels[dir], suffix, ".c")),
-    calcSrEulerSurf(dir, fh, sconcat("sr_euler_surf", clabels[dir], suffix), d, "ser"),
-    close(fh),
-    printf(fhH, "~adouble sr_euler_surf~a~a(const double *w, const double *dxv, const double *jacob_pos, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out); ~%", deco, clabels[dir], suffix)
+for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
+  fhH : openw(sconcat("~/max-out/gkyl_", srEulerPrefix(ultraRel), "_kernels.h")),
+  printf(fhH, "#pragma once ~%"),
+  printf(fhH, "#include <math.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
+  printf(fhH, "#include <gkyl_wv_eqn.h> ~%"),
+  printf(fhH, "#include <gkyl_wv_~a_priv.h> ~%", srEulerPrefix(ultraRel)),
+  printf(fhH, "#include <gkyl_util.h> ~%"),
+  printf(fhH, "EXTERN_C_BEG ~%"),
+  printf(fhH, "~%"),
+  if not ultraRel then (
+    printf(fhH, "// Largest |lambda| along direction d of a state with velocity component v_d, |v|^2 = v2 and ~%"),
+    printf(fhH, "// sound speed squared c2: (|v_d| (1 - c2) + c sqrt((1 - v2)(1 - v_d^2 - c2 v_t^2)))/(1 - v2 c2), ~%"),
+    printf(fhH, "// with 1 - v2 floored at 0 and the result capped at the speed of light. ~%"),
+    printf(fhH, "GKYL_CU_DH static inline double ~%"),
+    printf(fhH, "sr_euler_max_speed_dir(double vd, double v2, double c2) ~%"),
+    printf(fhH, "{ ~%"),
+    printf(fhH, "  const double winv2 = fmax(1.0 - v2, 0.0), vt2 = v2 - vd*vd; ~%"),
+    printf(fhH, "  const double rad = sqrt(c2*winv2*(winv2 + vt2*(1.0 - c2))); ~%"),
+    printf(fhH, "  const double den = (1.0 - c2) + c2*winv2; ~%"),
+    printf(fhH, "  return den > 0.0 ? fmin((fabs(vd)*(1.0 - c2) + rad)/den, 1.0) : 1.0; ~%"),
+    printf(fhH, "} ~%"),
+    printf(fhH, "~%")
   ),
-  printf(fhH, "~%")
+
+  /* One kernel file and one declaration per record; a blank line closes the block of each
+     configuration space. */
+  sigs : srEulerSignatures(ultraRel),
+  prevCdim : 0,
+  for k in srEulerKernels(ultraRel) do block([fam, name, dir, cdim, basisFun, polyOrder, isUltraRel, fh, sig],
+    [fam, name, dir, cdim, basisFun, polyOrder, isUltraRel] : k,
+    if (prevCdim # 0 and cdim # prevCdim) then printf(fhH, "~%"),
+    prevCdim : cdim,
+    disp(name),
+    fh : openw(sconcat("~/max-out/", name, ".c")),
+    if (fam = "vol") then calcSrEulerVol(fh, name, cdim, basisFun, isUltraRel)
+    elseif (fam = "positivity") then calcFluidSrPositivity(fh, name, cdim, isUltraRel)
+    elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel, false)
+    elseif (fam = "surf") then calcSrEulerSurf(dir, fh, name, cdim, basisFun, isUltraRel)
+    else error("ms-fluid-sr-euler: unknown kernel family ", fam),
+    close(fh),
+    sig : assoc(fam, sigs),
+    printf(fhH, "~a~a ~a(~{~a~^, ~}); ~%", deco, sig[1], name, sig[2])
+  ),
+  printf(fhH, "~%"),
+  printf(fhH, "EXTERN_C_END ~%"),
+  close(fhH)
 )$
-printf(fhH, "EXTERN_C_END ~%")$
-close(fhH)$
