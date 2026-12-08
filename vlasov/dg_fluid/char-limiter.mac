@@ -32,14 +32,22 @@
      "amp": lambda([tg, vc]): C lines that declare the array tg[numAmp] of the amplitudes of the
        local vector vc;
      "recomp": lambda([am]): the local components (C expressions) of the eigenvectors times the
-       amplitudes am. */
+       amplitudes am.
+   Optional keys, for a frame other than the triple of the face in flat space:
+     "geomDecl": the declaration of the geometry argument (default the struct gkyl_wave_cell_geom
+       geom of the cell);
+     "geomDoc": its comment;
+     "frame": lambda([dir]): C lines that declare the triple norm, tau1, tau2 of the local frame of
+       the direction dir (default those of geom) and any vectors "back" names;
+     "back": the names of the three vectors that rebuild a 3-vector from its local components, in
+       the order of norm, tau1, tau2 (default the triple itself, which is orthonormal). */
 
 /* Largest loss of a pure higher amplitude per unit of slope amplitude removed. */
 charLimHiFac : 2.0$
 
 calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
-  [varsC, bC, NC, flds, numEq, arr, rot, vecs, numAmp, setupLines, ampLines, recomp, hiIdx, pureIdx,
-   mixIdx, rotBack, line, s, k, m],
+  [varsC, bC, NC, flds, numEq, arr, rot, vecs, numAmp, setupLines, ampLines, recomp, geomDecl,
+   geomDoc, frameLines, back, hiIdx, pureIdx, mixIdx, rotBack, line, s, k, m],
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
@@ -54,6 +62,14 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   setupLines : assoc("setup", sys),
   ampLines : assoc("amp", sys),
   recomp : assoc("recomp", sys),
+  geomDecl : assoc("geomDecl", sys, "const struct gkyl_wave_cell_geom *geom"),
+  geomDoc : assoc("geomDoc", sys,
+    "geom:                   Geometry on the left (*only works with Cartesian components*)."),
+  frameLines : assoc("frame", sys, lambda([d], [
+    sconcat("const double *norm = geom->norm[", d-1, "]; "),
+    sconcat("const double *tau1 = geom->tau1[", d-1, "]; "),
+    sconcat("const double *tau2 = geom->tau2[", d-1, "]; ")])),
+  back : assoc("back", sys, ["norm", "tau1", "tau2"]),
 
   /* Higher coefficients: those beyond the constant and the linear ones; pure: functions of the
      coordinate of dir alone; mixed and transverse: the others. */
@@ -68,24 +84,22 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
     if length(st) = 0 then sconcat(v, "[", kc, "]")
     else (
       s0 : st[1], jc : kc - s0,
-      sconcat(v, "[", s0, "]*norm[", jc, "] + ", v, "[", s0 + 1, "]*tau1[", jc, "] + ",
-        v, "[", s0 + 2, "]*tau2[", jc, "]")
+      sconcat(v, "[", s0, "]*", back[1], "[", jc, "] + ", v, "[", s0 + 1, "]*", back[2], "[", jc,
+        "] + ", v, "[", s0 + 2, "]*", back[3], "[", jc, "]")
     ))),
 
   printf(fh, "#include <float.h> ~%"),
   for line in assoc("include", sys) do printf(fh, "#include <~a> ~%", line),
   printf(fh, "GKYL_CU_DH void ~a(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, ~%", funcNm),
-  printf(fh, "  const struct gkyl_wave_cell_geom *geom, ~%"),
+  printf(fh, "  ~a, ~%", geomDecl),
   printf(fh, "  double *~a_l, double *~a_c, double *~a_r)~%{ ~%", arr, arr, arr),
   printf(fh, "  // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).~%"),
   printf(fh, "  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.~%"),
-  printf(fh, "  // geom:                   Geometry on the left (*only works with Cartesian components*).~%"),
+  printf(fh, "  // ~a~%", geomDoc),
   printf(fh, "  // ~a~%", assoc("doc", sys)),
   printf(fh, "~%"),
 
-  printf(fh, "  const double *norm = geom->norm[~a]; ~%", dir-1),
-  printf(fh, "  const double *tau1 = geom->tau1[~a]; ~%", dir-1),
-  printf(fh, "  const double *tau2 = geom->tau2[~a]; ~%", dir-1),
+  for line in frameLines(dir) do printf(fh, "  ~a~%", line),
   printf(fh, "~%"),
 
   for s in ["l", "c", "r"] do (

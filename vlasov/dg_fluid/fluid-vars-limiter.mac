@@ -11,24 +11,28 @@ fpprec : 24$
    wave equation at the cell average. isIso = true: isothermal Euler, [rho, rho ux, rho uy, rho uz],
    with the waves of the isothermal flux Jacobian at the cell average (the Roe waves of the
    isothermal wave equation for equal left and right states, whose solvers are not inlined).
-   amplitudes: [sound wave u - a, sound wave u + a, components of the middle wave]. The two sound
-   waves are an amplitude times a fixed vector, and minmod(k x, k y, k z) = k minmod(x, y, z), so
-   they are limited through their amplitudes; the middle wave (entropy and shear lumped, as in the
-   Roe waves of the wave equation objects) is limited component by component. The two sound
-   amplitudes have mirror-image formulas, so a state and its mirror image give amplitudes that are
-   mirror images to the last bit. */
-eulerLimiterSystem(isIso) := block([numEq, midComps, midIdx, recompT],
+   amplitudes: [sound wave u - a, sound wave u + a, middle wave]. The middle wave (eigenvalue u)
+   is limited through the amplitudes of eigenvectors of u: the entropy wave, the density change at
+   fixed pressure and velocity, [1, u, v, w, q^2/2] (Euler only), and the two shear waves, rho
+   times the changes of the tangential velocities, [0, 0, 1, 0, v] and [0, 0, 0, 1, w] (without
+   the energy component in the isothermal equations), so limiting one of them leaves the slope in
+   the eigenspace of u. An eigenvector times an amplitude has minmod(k x, k y, k z) = k minmod(x, y, z), so every wave
+   is limited through its amplitude. The two sound amplitudes have mirror-image formulas, so a
+   state and its mirror image give amplitudes that are mirror images to the last bit. */
+eulerLimiterSystem(isIso) := block([numEq, recompT],
   numEq : if isIso then 4 else 5,
-  /* Components (1-based) of the middle wave, and the position (0-based) of the amplitude of
-     component k, -1 if the middle wave has no such component. */
-  midComps : if isIso then [3, 4] else [1, 2, 3, 4, 5],
-  midIdx : lambda([comp], block([pos : sublist_indices(midComps, lambda([cm], cm = comp))],
-    if length(pos) = 0 then -1 else 1 + pos[1])),
   /* Local components of the eigenvectors times the amplitudes AM. */
-  recompT : makelist(
-    if midIdx(k) < 0 then sconcat("AM[0]*evec_m[", k-1, "] + AM[1]*evec_p[", k-1, "]")
-    else sconcat("AM[0]*evec_m[", k-1, "] + AM[", midIdx(k), "] + AM[1]*evec_p[", k-1, "]"),
-    k, 1, numEq),
+  recompT : if isIso then [
+    "AM[0]*evec_m[0] + AM[1]*evec_p[0]",
+    "AM[0]*evec_m[1] + AM[1]*evec_p[1]",
+    "AM[0]*evec_m[2] + AM[2] + AM[1]*evec_p[2]",
+    "AM[0]*evec_m[3] + AM[3] + AM[1]*evec_p[3]"]
+  else [
+    "AM[0]*evec_m[0] + AM[2] + AM[1]*evec_p[0]",
+    "AM[0]*evec_m[1] + AM[2]*u + AM[1]*evec_p[1]",
+    "AM[0]*evec_m[2] + (AM[2]*v + AM[3]) + AM[1]*evec_p[2]",
+    "AM[0]*evec_m[3] + (AM[2]*w + AM[4]) + AM[1]*evec_p[3]",
+    "AM[0]*evec_m[4] + (0.5*AM[2]*q2 + AM[3]*v + AM[4]*w) + AM[1]*evec_p[4]"],
   [
     "include" = if isIso then ["gkyl_iso_euler_kernels.h", "gkyl_wv_iso_euler_priv.h"] else ["gkyl_euler_kernels.h"],
     "arr" = "fluid",
@@ -37,7 +41,7 @@ eulerLimiterSystem(isIso) := block([numEq, midComps, midIdx, recompT],
     "flds" = makelist(["rho", "rhoux", "rhouy", "rhouz", "energy"][k], k, 1, numEq),
     "rot" = if isIso then "iso_euler_rot_to_local" else "rot_to_local",
     "vecs" = [1],
-    "numAmp" = 2 + length(midComps),
+    "numAmp" = if isIso then 4 else 5,
     "setup" = if isIso then lambda([], [
       "// Flux Jacobian of the isothermal equations at the cell average: the sound waves (u -+ vt),",
       "// by their amplitudes, and the shear wave (u), by its components.",
@@ -51,8 +55,8 @@ eulerLimiterSystem(isIso) := block([numEq, midComps, midIdx, recompT],
       "const double evec_p[4] = {1.0, u + vt, v, w}; "])
     else lambda([], [
       "// Flux Jacobian of the Euler equations at the cell average (the Roe average of two equal",
-      "// states): the sound waves (u -+ a), by their amplitudes, and the middle wave (u: entropy and",
-      "// shear), by its components.",
+      "// states): the sound waves (u -+ a) and the middle wave (u), by the amplitudes of its",
+      "// entropy wave and its two shear waves.",
       "const double g1 = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma - 1.0; ",
       "const double rrho = 1.0/q_c_local[0]; ",
       "const double u = q_c_local[1]*rrho; ",
@@ -71,18 +75,14 @@ eulerLimiterSystem(isIso) := block([numEq, midComps, midIdx, recompT],
       sconcat("const double ", tg, "[4] = {0.5*(", vc, "[0]*(vt + u) - ", vc, "[1])*rvt, 0.5*(", vc, "[0]*(vt - u) + ", vc, "[1])*rvt, "),
       sconcat("  ", vc, "[2] - ", vc, "[0]*v, ", vc, "[3] - ", vc, "[0]*w}; ")])
     else lambda([tg, vc], [
-      sconcat("double ", tg, "[7]; "),
+      sconcat("double ", tg, "[5]; "),
       "{ ",
       sconcat("  const double a4 = g1a2*(euv*", vc, "[0] + u*", vc, "[1] + v*", vc, "[2] + w*", vc, "[3] - ", vc, "[4]); "),
-      sconcat("  const double a2 = ", vc, "[2] - v*", vc, "[0]; "),
-      sconcat("  const double a3 = ", vc, "[3] - w*", vc, "[0]; "),
       sconcat("  ", tg, "[0] = 0.5*((a + u)*", vc, "[0] - ", vc, "[1] - a*a4)*ra; "),
       sconcat("  ", tg, "[1] = 0.5*((a - u)*", vc, "[0] + ", vc, "[1] - a*a4)*ra; "),
       sconcat("  ", tg, "[2] = a4; "),
-      sconcat("  ", tg, "[3] = a4*u; "),
-      sconcat("  ", tg, "[4] = a4*v + a2; "),
-      sconcat("  ", tg, "[5] = a4*w + a3; "),
-      sconcat("  ", tg, "[6] = 0.5*a4*q2 + a2*v + a3*w; "),
+      sconcat("  ", tg, "[3] = ", vc, "[2] - v*", vc, "[0]; "),
+      sconcat("  ", tg, "[4] = ", vc, "[3] - w*", vc, "[0]; "),
       "} "]),
     "recomp" = buildq([recompT], lambda([am], map(lambda([str], ssubst(am, "AM", str)), recompT)))
   ]

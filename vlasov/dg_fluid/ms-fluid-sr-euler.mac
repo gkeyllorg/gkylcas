@@ -1,11 +1,13 @@
 load("vlasov/dg_fluid/fluid-sr-euler.mac")$
+load("vlasov/dg_fluid/fluid-sr-euler-limiter.mac")$
 load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load(stringproc)$
 /* This script generates the kernels of the DG special relativistic Euler equations, p = 1 (see
    fluid-sr-euler.mac), for the gas with a rest-mass density and for the ultra-relativistic gas,
    and their headers gkyl_sr_euler_kernels.h and gkyl_sr_ultra_rel_euler_kernels.h. Each header
    declares the kernels of the list srEulerKernels (dg-fluid-kernel-lists.mac) that the loop
-   generates, in the order of the list. The physics (equation of state, primitive recovery,
+   generates, in the order of the list. The characteristic slope limiter is that of
+   fluid-sr-euler-limiter.mac. The physics (equation of state, primitive recovery,
    Riemann solvers, rotations) is that of the wave equation objects, in
    moments/zero/gkyl_wv_sr_euler_priv.h and moments/zero/gkyl_wv_sr_ultra_rel_euler_priv.h, which
    the headers include. */
@@ -22,7 +24,9 @@ srEulerSignatures(ultraRel) := [
   ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
     "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]]
+    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
+  ["limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn",
+    "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
 ]$
 
 for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
@@ -65,6 +69,7 @@ for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
     elseif (fam = "positivity") then calcFluidSrPositivity(fh, name, cdim, isUltraRel)
     elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel, false)
     elseif (fam = "surf") then calcSrEulerSurf(dir, fh, name, cdim, basisFun, isUltraRel)
+    elseif (fam = "limiter") then calcSrEulerLimiter(dir, fh, name, cdim, basisFun, polyOrder, isUltraRel)
     else error("ms-fluid-sr-euler: unknown kernel family ", fam),
     close(fh),
     sig : assoc(fam, sigs),

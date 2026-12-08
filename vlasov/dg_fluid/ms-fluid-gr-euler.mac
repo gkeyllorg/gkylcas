@@ -1,9 +1,11 @@
 load("vlasov/dg_fluid/fluid-gr-euler.mac")$
+load("vlasov/dg_fluid/fluid-sr-euler-limiter.mac")$
 load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load(stringproc)$
 /* This script generates the kernels of the DG general relativistic Euler equations, p = 1 (see
-   fluid-gr-euler.mac), for the gas with a rest-mass density and for the ultra-relativistic gas,
-   and their headers gkyl_gr_euler_kernels.h and gkyl_gr_ultra_rel_euler_kernels.h. Each header
+   fluid-gr-euler.mac; the slope limiter, fluid-sr-euler-limiter.mac), for the gas with a
+   rest-mass density and for the ultra-relativistic gas, and their headers
+   gkyl_gr_euler_kernels.h and gkyl_gr_ultra_rel_euler_kernels.h. Each header
    declares the kernels of the list grEulerKernels (dg-fluid-kernel-lists.mac) that the loop
    generates, in the order of the list. The physics (equation of state, primitive recovery,
    Riemann solvers, rotations, coordinate fluxes, geometric source) is that of the wave equation
@@ -22,7 +24,9 @@ grEulerSignatures : [
     "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
     "double* GKYL_RESTRICT fluid"]]],
   ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_face_frame *frame",
-    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]]
+    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
+  ["limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn",
+    "const struct gkyl_gr_face_frame *frame", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
 ]$
 
 for ultraRel in [false, true] do block([fhH, prevCdim, k],
@@ -50,6 +54,7 @@ for ultraRel in [false, true] do block([fhH, prevCdim, k],
     if (fam = "vol") then calcGrEulerVol(fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "positivity") then calcFluidGrPositivity(fh, name, cdim, isUltraRel)
     elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel, true)
+    elseif (fam = "limiter") then calcGrEulerLimiter(dir, fh, name, cdim, basisFun, polyOrder, isUltraRel)
     else error("ms-fluid-gr-euler: unknown kernel family ", fam),
     close(fh),
     sig : assoc(fam, grEulerSignatures),

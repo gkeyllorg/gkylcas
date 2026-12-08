@@ -1,0 +1,212 @@
+/* Characteristic slope limiter of the DG special relativistic Euler equations (char-limiter.mac),
+   for the gas with a rest-mass density, any equation of state (isUltraRel = false, state
+   [D, S_x, S_y, S_z, tau]), and for the ultra-relativistic gas (isUltraRel = true, state
+   [E, S_x, S_y, S_z]), on the eigenvectors of the flux Jacobian at the primitive variables of the
+   cell average in the local frame of the face normal.
+
+   Amplitudes: [acoustic wave lambda-, acoustic wave lambda+, primitive amplitudes of the middle
+   wave]. Across the middle wave (speed v_x: entropy and the two shear waves of the gas with a
+   rest-mass density, the two shear waves of the ultra-relativistic gas) the pressure and v_x are
+   continuous, and its eigenspace is spanned by the derivatives of the state along the rest-frame
+   density rho (with a rest-mass density only), v_y and v_z at fixed p and v_x. The middle wave is
+   limited through these amplitudes (drho, dv_y, dv_z), each an eigenvector, so that limiting one
+   of them leaves the slope in the eigenspace of v_x.
+
+   Gas with a rest-mass density: the acoustic amplitudes follow from the linearized changes of v_x
+   and p alone (the middle wave changes neither),
+     dp   = [(kt + c2 v^2) dE - (kt + c2) v.dS + h (c2 - kt) dD/W]/(1 - c2 v^2),
+     dv_x = (dS_x - v_x (dE + dp))/(rho h W^2),
+   dE = dtau + dD, kt = 1/(h' - 1), h' = dh/dTheta, by a 2 x 2 solve on their values for the
+   acoustic eigenvectors r-+ = [1, h W A lambda, h W v_y, h W v_z, h W A - 1],
+   A = (1 - v_x^2)/(1 - v_x lambda) (Donat, Font, Ibanez & Marquina 1998). The middle amplitudes
+   are the linearized changes of rho, v_y and v_z of the rest dq - a- r- - a+ r+:
+   drho = dD/W + (v^2 dE - v.dS)/h, dv_k = (dS_k - v_k dE)/(rho h W^2). Their eigenvectors are
+     d/drho = [W, g W^2 v, g W^2 - W], g = h - Theta h',
+     d/dv_k = [rho W^3 v_k, rho h (2 W^4 v_k v + W^2 e_k), rho W^3 v_k (2 h W - 1)].
+   The terms with the rest mass (dp along dD, h W A - 1, g W^2 - W) are written without its
+   cancellation.
+
+   Ultra-relativistic gas: the decomposition of the Roe waves (sr_ultra_rel_euler_roe_waves of
+   gkyl_wv_sr_ultra_rel_euler_priv.h) at the primitive variables of the cell average; the shear
+   amplitudes dv_k = (dS_k - v_k dE)/(E + p) of the middle wave reduce to
+   (dS_k - v_k dn)/(E + p), with dn = (dE - v_x dS_x)/(1 - v_x^2), and their eigenvectors are
+   (E + p) [2 v_k, 2 v_k v + (1 - v^2) e_k]/(1 - v^2).
+
+   The two acoustic amplitudes have mirror-image formulas (as the eigenvectors and the speeds), and
+   every sum over the waves takes the acoustic pair first, so that without contraction of
+   multiplies and adds a state and its mirror image give limited states that are mirror images to
+   the last bit. */
+
+load("vlasov/dg_fluid/char-limiter.mac")$
+
+/* Linearized dp and dv_x (C expressions) of the local vector named v of the gas with a rest-mass
+   density, from the quantities of the setup of its limiter; dpv names dp of v. Top-level functions:
+   the setup and amplitude lambdas of the system run after srEulerLimiterSystem has returned. */
+srEulerLimDp(v) := sconcat("pE*", v, "[4] - pS*(vx*", v, "[1] + vy*", v, "[2] + vz*", v,
+  "[3]) + pD*", v, "[0]")$
+srEulerLimDvx(v, dpv) := sconcat("(", v, "[1] - vx*(", v, "[4] + ", v, "[0] + ", dpv,
+  "))*rrhohW2")$
+
+srEulerLimiterSystem(isUltraRel) := block([pre, flds, numEq, recompT],
+  pre : srEulerPrefix(isUltraRel),
+  flds : srEulerFlds(isUltraRel),
+  numEq : length(flds),
+  /* Local components of the eigenvectors times the amplitudes AM. */
+  recompT : if isUltraRel then
+    makelist(sconcat("AM[0]*r_m[", k-1, "] + AM[1]*r_p[", k-1, "] + AM[2]*r_vy[", k-1,
+      "] + AM[3]*r_vz[", k-1, "]"), k, 1, numEq)
+  else
+    makelist(sconcat("AM[0]*r_m[", k-1, "] + AM[1]*r_p[", k-1, "] + AM[2]*r_rho[", k-1,
+      "] + AM[3]*r_vy[", k-1, "] + AM[4]*r_vz[", k-1, "]"), k, 1, numEq),
+  [
+    "include" = [sconcat("gkyl_", pre, "_kernels.h")],
+    "arr" = "fluid",
+    "doc" = sconcat("fluid_l/c/r: ", srEulerStateStr(isUltraRel),
+      ", Fluid input state vector in left/center/right cells."),
+    "flds" = flds,
+    "rot" = sconcat(pre, "_rot_to_local"),
+    "vecs" = [1],
+    "numAmp" = if isUltraRel then 4 else 5,
+    "setup" = if isUltraRel then lambda([], [
+      "// Flux Jacobian of the ultra-relativistic SR Euler equations at the primitive variables of",
+      "// the cell average (the Roe waves of two equal states): the acoustic waves (lambda-+), by",
+      "// their amplitudes, and the shear wave (v_x), by the amplitudes dv_y, dv_z at fixed e, v_x.",
+      "const double gas_gamma = container_of(wv_eqn, struct wv_sr_ultra_rel_euler, eqn)->gas_gamma; ",
+      "struct sr_ultra_rel_euler_prim pc; ",
+      "sr_ultra_rel_euler_prim_vars(gas_gamma, q_c_local, &pc); ",
+      "double smid, shalf; ",
+      "sr_ultra_rel_euler_speeds_mid(gas_gamma, &pc, &smid, &shalf); ",
+      "const double lm = smid - shalf; ",
+      "const double lp = smid + shalf; ",
+      "const double rhalf = 1.0/shalf; ",
+      "const double vx = pc.v[0]; ",
+      "const double vy = pc.v[1]; ",
+      "const double vz = pc.v[2]; ",
+      "const double vt2 = vy*vy + vz*vz; ",
+      "const double dinv = 1.0/(pc.w2inv + vt2); ",
+      "const double rw2inv = 1.0/pc.w2inv; ",
+      "const double ep = q_c_local[0] + pc.p; ",
+      "const double rep = 1.0/ep; ",
+      "const double epw = ep*rw2inv; ",
+      "const double tm = (1.0 - lm*vx)*dinv; ",
+      "const double tp = (1.0 - lp*vx)*dinv; ",
+      "const double r_m[4] = {1.0, lm, vy*tm, vz*tm}; ",
+      "const double r_p[4] = {1.0, lp, vy*tp, vz*tp}; ",
+      "const double r_vy[4] = {2.0*epw*vy, 2.0*epw*vy*vx, 2.0*epw*vy*vy + ep, 2.0*epw*vy*vz}; ",
+      "const double r_vz[4] = {2.0*epw*vz, 2.0*epw*vz*vx, 2.0*epw*vz*vy, 2.0*epw*vz*vz + ep}; "])
+    else lambda([], [
+      "// Flux Jacobian of the SR Euler equations at the primitive variables of the cell average, any",
+      "// equation of state: the acoustic waves (lambda-+), by their amplitudes, and the middle wave",
+      "// (v_x: entropy and shear), by the amplitudes drho, dv_y, dv_z at fixed p, v_x.",
+      "const struct sr_euler_eos *eos = &container_of(wv_eqn, struct wv_sr_euler, eqn)->eos; ",
+      "struct sr_euler_prim pc; ",
+      "sr_euler_prim_vars(eos, q_c_local, &pc); ",
+      "double hm1, dh; ",
+      "sr_euler_eos_hm1_dh(eos, pc.theta, &hm1, &dh); ",
+      "const double h = 1.0 + hm1; ",
+      "const double rh = 1.0/h; ",
+      "const double c2 = sr_euler_cs2(pc.theta, h, dh); ",
+      "const double kt = 1.0/(dh - 1.0); ",
+      "const double W = pc.w; ",
+      "const double winv = 1.0/W; ",
+      "const double u2 = pc.u[0]*pc.u[0] + pc.u[1]*pc.u[1] + pc.u[2]*pc.u[2]; ",
+      "const double wm1 = u2/(W + 1.0); ",
+      "const double vx = pc.u[0]*winv; ",
+      "const double vy = pc.u[1]*winv; ",
+      "const double vz = pc.u[2]*winv; ",
+      "const double v2 = u2*winv*winv; ",
+      "const double vt2 = (pc.u[1]*pc.u[1] + pc.u[2]*pc.u[2])*winv*winv; ",
+      "const double rhohW2 = pc.rho*h*W*W; ",
+      "const double rrhohW2 = 1.0/rhohW2; ",
+      "// dp = pE dtau - pS v.dS + pD dD. ",
+      "const double rden = 1.0/(1.0 - c2*v2); ",
+      "const double pE = (kt + c2*v2)*rden; ",
+      "const double pS = (kt + c2)*rden; ",
+      "const double pD = (kt*(wm1 - hm1)*winv + c2*(v2 + h*winv))*rden; ",
+      "// Acoustic speeds and eigenvectors. ",
+      "const double rad = sqrt(c2)*winv*sqrt(winv*winv + vt2*(1.0 - c2)); ",
+      "const double lden = 1.0/((1.0 - c2) + c2*winv*winv); ",
+      "const double lm = (vx*(1.0 - c2) - rad)*lden; ",
+      "const double lp = (vx*(1.0 - c2) + rad)*lden; ",
+      "const double hW = h*W; ",
+      "const double onemvx2 = winv*winv + vt2; ",
+      "const double dm = 1.0/(1.0 - vx*lm); ",
+      "const double dpp = 1.0/(1.0 - vx*lp); ",
+      "const double A_m = onemvx2*dm; ",
+      "const double A_p = onemvx2*dpp; ",
+      "const double r_m[5] = {1.0, hW*A_m*lm, hW*vy, hW*vz, (hm1*W + wm1)*A_m + vx*(lm - vx)*dm}; ",
+      "const double r_p[5] = {1.0, hW*A_p*lp, hW*vy, hW*vz, (hm1*W + wm1)*A_p + vx*(lp - vx)*dpp}; ",
+      "// dv_x and dp of the acoustic eigenvectors: the 2 x 2 system of the acoustic amplitudes. ",
+      sconcat("const double mat_c = ", srEulerLimDp("r_m"), "; "),
+      sconcat("const double mat_d = ", srEulerLimDp("r_p"), "; "),
+      sconcat("const double mat_a = ", srEulerLimDvx("r_m", "mat_c"), "; "),
+      sconcat("const double mat_b = ", srEulerLimDvx("r_p", "mat_d"), "; "),
+      "const double rdet = 1.0/(mat_a*mat_d - mat_b*mat_c); ",
+      "// Middle eigenvectors: d/drho, d/dv_y, d/dv_z at fixed p, v_x. ",
+      "const double gW2 = (1.0 + hm1 - pc.theta*dh)*W*W; ",
+      "const double rho_w = pc.rho*W; ",
+      "const double rhoh2W4 = 2.0*rhohW2*W*W; ",
+      "const double tw = 2.0*hW - 1.0; ",
+      "const double r_rho[5] = {W, gW2*vx, gW2*vy, gW2*vz, W*((hm1 - pc.theta*dh)*W + wm1)}; ",
+      "const double r_vy[5] = {rho_w*W*W*vy, rhoh2W4*vy*vx, rhoh2W4*vy*vy + rhohW2, rhoh2W4*vy*vz, rho_w*W*W*vy*tw}; ",
+      "const double r_vz[5] = {rho_w*W*W*vz, rhoh2W4*vz*vx, rhoh2W4*vz*vy, rhoh2W4*vz*vz + rhohW2, rho_w*W*W*vz*tw}; "]),
+    "amp" = if isUltraRel then lambda([tg, vc], [
+      sconcat("double ", tg, "[4]; "),
+      "{ ",
+      sconcat("  const double dn = (", vc, "[0] - vx*", vc, "[1])*dinv; "),
+      sconcat("  const double sig = (vy*", vc, "[2] + vz*", vc, "[3] - vt2*dn)*rw2inv; "),
+      sconcat("  const double de = ", vc, "[0] - 2.0*sig; "),
+      sconcat("  const double ds = ", vc, "[1] - 2.0*vx*sig; "),
+      "  const double ac = 0.5*(smid*de - ds)*rhalf; ",
+      sconcat("  ", tg, "[0] = 0.5*de + ac; "),
+      sconcat("  ", tg, "[1] = 0.5*de - ac; "),
+      sconcat("  ", tg, "[2] = (", vc, "[2] - vy*dn)*rep; "),
+      sconcat("  ", tg, "[3] = (", vc, "[3] - vz*dn)*rep; "),
+      "} "])
+    else lambda([tg, vc], append([
+      sconcat("double ", tg, "[5]; "),
+      "{ ",
+      sconcat("  const double dpr = ", srEulerLimDp(vc), "; "),
+      sconcat("  const double dvx = ", srEulerLimDvx(vc, "dpr"), "; "),
+      sconcat("  ", tg, "[0] = (mat_d*dvx - mat_b*dpr)*rdet; "),
+      sconcat("  ", tg, "[1] = (mat_a*dpr - mat_c*dvx)*rdet; ")],
+      makelist(sconcat("  const double m", k-1, " = ", vc, "[", k-1, "] - (", tg, "[0]*r_m[", k-1,
+        "] + ", tg, "[1]*r_p[", k-1, "]); "), k, 1, 5),
+      [
+      "  const double mE = m4 + m0; ",
+      sconcat("  ", tg, "[2] = m0*winv + (v2*mE - (vx*m1 + vy*m2 + vz*m3))*rh; "),
+      sconcat("  ", tg, "[3] = (m2 - vy*mE)*rrhohW2; "),
+      sconcat("  ", tg, "[4] = (m3 - vz*mE)*rrhohW2; "),
+      "} "])),
+    "recomp" = buildq([recompT], lambda([am], map(lambda([str], ssubst(am, "AM", str)), recompT)))
+  ]
+)$
+
+calcSrEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isUltraRel) :=
+  calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, srEulerLimiterSystem(isUltraRel))$
+
+/* General relativistic Euler equations (fluid-gr-euler.mac), state sqrt(gamma) q with the momentum
+   index down: the system of the special relativistic equations in the orthonormal frame of the
+   cell centre (struct gkyl_gr_face_frame, one per direction: its unit normal along gamma^ij n_j of
+   the direction), in which the Eulerian components of the state are those of the special
+   relativistic system. The frame components of the momentum are its contractions with the triple,
+   and the momentum is rebuilt with the reciprocal triple. The flux of either system is homogeneous
+   of degree 1 in the state, so the eigenvectors at sqrt(gamma) q_c are those at q_c and the state
+   is limited without dividing by sqrt(gamma). The keys listed first take precedence (assoc). */
+grEulerLimiterSystem(isUltraRel) := append([
+    "include" = [sconcat("gkyl_", grEulerPrefix(isUltraRel), "_kernels.h")],
+    "doc" = sconcat("fluid_l/c/r: sqrt(gamma) ", srEulerStateStr(isUltraRel),
+      ", Fluid input state vector in left/center/right cells (momentum index down)."),
+    "geomDecl" = "const struct gkyl_gr_face_frame *frame",
+    "geomDoc" = "frame:                  Orthonormal frames at the cell center, one per direction.",
+    "frame" = lambda([d], [
+      sconcat("const double *norm = frame[", d-1, "].norm; "),
+      sconcat("const double *tau1 = frame[", d-1, "].tau1; "),
+      sconcat("const double *tau2 = frame[", d-1, "].tau2; "),
+      "double conorm[3], cotau1[3], cotau2[3]; ",
+      "gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2); "]),
+    "back" = ["conorm", "cotau1", "cotau2"]],
+  srEulerLimiterSystem(isUltraRel))$
+
+calcGrEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isUltraRel) :=
+  calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, grEulerLimiterSystem(isUltraRel))$
