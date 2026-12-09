@@ -63,3 +63,19 @@ for bInd : 1 thru length(bName) do (
     )
   )
 );
+
+/* Numerical flux in the frame of each face (Lax or upwind). */
+for bInd : 1 thru length(bName) do (
+  for c : minCdim[bInd] thru maxCdim[bInd] do (
+    for polyOrder : minPolyOrder[bInd] thru maxPolyOrder[bInd] do (
+      disp(printf(false,sconcat("Creating configuration flux (frame) ",bName[bInd]," ~ax_p~a"),c,polyOrder)),
+      for dir : 1 thru c do (
+        fname : sconcat("~/max-out/gr_maxwell_flux_surf", clabels[dir], "_", c, "x_", bName[bInd], "_p", polyOrder, ".c"),
+        fh : openw(fname),
+        funcName : sconcat("gr_maxwell_flux_surf", clabels[dir], "_", c, "x_", bName[bInd], "_p", polyOrder),
+        calcGrMaxwellFluxSurf(dir, fh, funcName, c, bName[bInd], polyOrder),
+        close(fh)
+      )
+    )
+  )
+)$

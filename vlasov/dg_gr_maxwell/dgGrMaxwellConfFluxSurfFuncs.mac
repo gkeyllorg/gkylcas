@@ -727,3 +727,84 @@ calcNodalLaxConfFlux(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
 
   printf(fh, "} ~%")
 )$ 
+
+/* Numerical flux of one interface in direction dir, in the frame of the face:
+   gr_maxwell_flux_surf<x,y,z>_<c>x_<basis>_p<p>(meq, dxv, jacob_pos_l, jacob_pos_r, frame,
+   field_con_l, field_con_r, conf_flux_surf). At each surface Gauss-Legendre node the states of
+   the two cells (divided by their position-map Jacobians) go to the orthonormal frame of the face
+   at the node (struct gkyl_gr_face_frame), where the Riemann solver of the GR Maxwell wave
+   equation (gkyl_gr_maxwell_frame_face_flux, the Lax or the upwind flux) gives the flux, rotated
+   back with the reciprocal triple. The output has the layout of the nodal Lax-Friedrichs kernels
+   (calcNodalLaxConfFlux), and the kernel returns their CFL rate. */
+calcGrMaxwellFluxSurf(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
+  [varsC, bC, NC, cid, cv, surfCVars, bSurf, nodes_conf, basisNodalConf, surfNodes, numNodes,
+   flds, s, k, i, fld_e, fld_n],
+
+  flds : ["JDx", "JDy", "JDz", "JBx", "JBy", "JBz", "Jphi", "Jpsi"],
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+  cid : cidx(cdim),
+  cv : varsC[dir],
+  surfCVars : delete(cv, varsC),
+  [bSurf, nodes_conf, basisNodalConf, surfNodes] : loadConfSurfBasis(cdim, basisFun, polyOrder, surfCVars),
+  numNodes : length(surfNodes),
+
+  printf(fh, "#include <gkyl_dg_gr_maxwell_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH double ~a(const gkyl_dg_gr_maxwell_inp *meq, const double *dxv, ~%", funcNm),
+  printf(fh, "  const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, ~%"),
+  printf(fh, "  const double *field_con_l, const double *field_con_r, double* GKYL_RESTRICT conf_flux_surf) ~%{ ~%"),
+  printf(fh, "  // meq:            Correction speeds (chi, gamma) and Riemann solver (rp_type) of GR Maxwell.~%"),
+  printf(fh, "  // dxv:            Cell spacing.~%"),
+  printf(fh, "  // jacob_pos_l/r:  Position-map Jacobians of the cells left/right of the interface.~%"),
+  printf(fh, "  // frame:          Orthonormal frame, lenr and shift of the interface at each of its ~a surface~%", numNodes),
+  printf(fh, "  //                 Gauss-Legendre nodes.~%"),
+  printf(fh, "  // field_con_l/r:  jacob_pos sqrt(gamma) [D^x, D^y, D^z, B^x, B^y, B^z, phi, psi] in the cells~%"),
+  printf(fh, "  //                 left/right of the interface.~%"),
+  printf(fh, "  // conf_flux_surf: Output numerical flux at the nodes, along the coordinate direction (8~%"),
+  printf(fh, "  //                 components, ~a nodes each, in the block of direction ~a).~%", numNodes, clabels[dir]),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
+  printf(fh, "~%"),
+  printf(fh, "  const double dx1~a = 2.0/dxv[~a]; ~%", dir-1, cid[dir]),
+  printf(fh, "  const double jacob_pos_l_inv = 1.0/jacob_pos_l[~a]; ~%", (polyOrder+1)*(dir-1)),
+  printf(fh, "  const double jacob_pos_r_inv = 1.0/jacob_pos_r[~a]; ~%", (polyOrder+1)*(dir-1)),
+  printf(fh, "~%"),
+  for s in ["l", "r"] do (
+    for k : 1 thru length(flds) do
+      printf(fh, "  const double *~a_~a = &field_con_~a[~a]; ~%", flds[k], s, s, (k-1)*NC),
+    printf(fh, "~%")
+  ),
+
+  /* States at the nodes: q_l at the upper edge of the left cell, q_r at the lower edge of the
+     right cell, divided by the position-map Jacobian of their cell. */
+  printf(fh, "  double q_l[~a][8] = {{0.0}}; ~%", numNodes),
+  printf(fh, "  double q_r[~a][8] = {{0.0}}; ~%", numNodes),
+  for s in [["l", 1], ["r", -1]] do (
+    for k : 1 thru length(flds) do (
+      fld_e : doExpand1(eval_string(sconcat(flds[k], "_", s[1])), bC),
+      fld_n : float(evAtNodes(subst(cv=s[2], fld_e), surfNodes, surfCVars)),
+      for i : 1 thru numNodes do
+        printf(fh, "  q_~a[~a][~a] = jacob_pos_~a_inv*(~a); ~%", s[1], i-1, k-1, s[1], fld_n[i])
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  /* Flux at each node, in the frame of the node. */
+  printf(fh, "  double *out = &conf_flux_surf[~a]; ~%", 8*(dir-1)*numNodes),
+  printf(fh, "  double alpha_max = 0.0; ~%"),
+  printf(fh, "  for (int i=0; i<~a; ++i) { ~%", numNodes),
+  printf(fh, "    double fhat[8]; ~%"),
+  printf(fh, "    double smax = gkyl_gr_maxwell_frame_face_flux(meq->rp_type, meq->chi, meq->gamma, &frame[i], q_l[i], q_r[i], fhat); ~%"),
+  printf(fh, "    alpha_max = fmax(alpha_max, smax); ~%"),
+  printf(fh, "    for (int c=0; c<8; ++c) { ~%"),
+  printf(fh, "      out[i+c*~a] = fhat[c]; ~%", numNodes),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* CFL rate of the nodal Lax-Friedrichs kernels. */
+  printf(fh, "  return ~a*~a*fmax(jacob_pos_l_inv,jacob_pos_r_inv)*alpha_max;~%", float(0.5*(2*polyOrder+1)), dx1[dir]),
+  printf(fh, "} ~%")
+)$

@@ -59,7 +59,11 @@ printPrototype(deco, ci, bStr, pi) := block([si],
       const double *h_ij_inv_nodal, const double *J_c, const double *field_con_l, const double *field_con_r, 
       const double *field_no_J_con_l, const double *field_no_J_con_r, 
       double* GKYL_RESTRICT flux_l, double* GKYL_RESTRICT flux_r, double* GKYL_RESTRICT max_alpha_quad); ~%", deco, cvars[si], ci, bStr, pi),
-    /* 3. Surface contributions */
+    /* 3. Numerical flux in the frame of the face */
+    printf(fh, "~adouble gr_maxwell_flux_surf~a_~ax_~a_p~a(const gkyl_dg_gr_maxwell_inp *meq, const double *dxv,
+      const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame,
+      const double *field_con_l, const double *field_con_r, double* GKYL_RESTRICT conf_flux_surf); ~%", deco, cvars[si], ci, bStr, pi),
+    /* 4. Surface contributions */
     printf(fh, "~adouble gr_maxwell_surf~a_~ax_~a_p~a(const double *w, const double *dxv,
       const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out); ~%", deco, cvars[si], ci, bStr, pi)
   ),
@@ -87,7 +91,9 @@ printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "#include <gkyl_maxwell_kernels.h> ~%")$
-printf(fh, "typedef struct { double chi, gamma, K_phi, K_psi; } gkyl_dg_gr_maxwell_inp; ~%")$
+printf(fh, "#include <gkyl_gr_maxwell_frame.h> ~%")$
+printf(fh, "#include <gkyl_gr_metric_point.h> ~%")$
+printf(fh, "typedef struct { double chi, gamma, K_phi, K_psi; enum gkyl_wv_gr_maxwell_rp rp_type; } gkyl_dg_gr_maxwell_inp; ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "~%")$
 
