@@ -733,7 +733,7 @@ calcNodalLaxConfFlux(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
    field_con_l, field_con_r, conf_flux_surf). At each surface Gauss-Legendre node the states of
    the two cells (divided by their position-map Jacobians) go to the orthonormal frame of the face
    at the node (struct gkyl_gr_face_frame), where the Riemann solver of the GR Maxwell wave
-   equation (gkyl_gr_maxwell_frame_face_flux, the Lax or the upwind flux) gives the flux, rotated
+   equation (gkyl_maxwell_frame_face_flux, the Lax or the Roe flux) gives the flux, rotated
    back with the reciprocal triple. The output has the layout of the nodal Lax-Friedrichs kernels
    (calcNodalLaxConfFlux), and the kernel returns their CFL rate. */
 calcGrMaxwellFluxSurf(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
@@ -796,7 +796,7 @@ calcGrMaxwellFluxSurf(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "  double alpha_max = 0.0; ~%"),
   printf(fh, "  for (int i=0; i<~a; ++i) { ~%", numNodes),
   printf(fh, "    double fhat[8]; ~%"),
-  printf(fh, "    double smax = gkyl_gr_maxwell_frame_face_flux(meq->rp_type, meq->chi, meq->gamma, &frame[i], q_l[i], q_r[i], fhat); ~%"),
+  printf(fh, "    double smax = gkyl_maxwell_frame_face_flux(meq->rp_type, 1.0, 1.0, meq->chi, meq->gamma, &frame[i], q_l[i], q_r[i], fhat); ~%"),
   printf(fh, "    alpha_max = fmax(alpha_max, smax); ~%"),
   printf(fh, "    for (int c=0; c<8; ++c) { ~%"),
   printf(fh, "      out[i+c*~a] = fhat[c]; ~%", numNodes),

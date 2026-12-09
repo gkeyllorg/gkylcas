@@ -91,9 +91,9 @@ printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "#include <gkyl_maxwell_kernels.h> ~%")$
-printf(fh, "#include <gkyl_gr_maxwell_frame.h> ~%")$
+printf(fh, "#include <gkyl_maxwell_frame.h> ~%")$
 printf(fh, "#include <gkyl_gr_metric_point.h> ~%")$
-printf(fh, "typedef struct { double chi, gamma, K_phi, K_psi; enum gkyl_wv_gr_maxwell_rp rp_type; } gkyl_dg_gr_maxwell_inp; ~%")$
+printf(fh, "typedef struct { double chi, gamma, K_phi, K_psi; enum gkyl_maxwell_frame_rp rp_type; } gkyl_dg_gr_maxwell_inp; ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "~%")$
 
