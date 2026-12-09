@@ -1,7 +1,10 @@
-/* Generate the shared nodal surface-evaluation table headers
-   gkyl_vlasov_surf_tables_<c>x<v>v_<b>_p<p>.h used by the velocity-flux
-   alpha_quad producers and lax_flux_nodal kernels. Combo coverage mirrors
-   ms-vlasovVelFluxSurf.mac. */
+/* Generate the shared nodal surface-evaluation table headers and their
+   single-definition storage TUs:
+     - gkyl_vlasov_flux_surf_mod2nod_tables_<tag>.h and
+       vlasov_flux_surf_mod2nod_tables_<tag>.c (for vlasov/ker/flux_vlasov)
+     - gkyl_vlasov_surf_nod2mod_tables_<tag>.h and
+       vlasov_surf_nod2mod_tables_<tag>.c (for vlasov/ker/vlasov)
+   Combo coverage mirrors ms-vlasovVelFluxSurf.mac. */
 load("vlasov/vlasov/vlasov-basis.mac");
 load("vlasov/vlasov/surf-eval-tables.mac");
 load("core/nodal_operations/nodal_functions.mac")$
@@ -39,6 +42,8 @@ maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
 maxVdim      : [maxVdim_Ser, maxVdim_Tensor]$
 
 if not(symbolp(tablesOutdir)) then tablesOutdir : tablesOutdir else tablesOutdir : "~/max-out/"$
+if slength(tablesOutdir) > 0 and charat(tablesOutdir, slength(tablesOutdir)) # "/" then
+  tablesOutdir : sconcat(tablesOutdir, "/")$
 
 for bInd : 1 thru length(bName) do (
   for c : minCdim[bInd] thru maxCdim[bInd] do (
@@ -55,17 +60,30 @@ for bInd : 1 thru length(bName) do (
          optional kernel set. hamil_phase and triad pieces stay p=1 at c+v>=5
          through their own gates. */
       for polyOrder : minPolyOrderB thru maxPolyOrderB do (
-        /* Modal->nodal (producer) tables, for vlasov/ker/flux_vlasov. */
-        fname : sconcat(tablesOutdir, "gkyl_vlasov_flux_surf_mod2nod_tables_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".h"),
+        tag : sconcat(c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+        /* Modal->nodal (producer) tables + storage TU, for vlasov/ker/flux_vlasov. */
+        hname : sconcat("gkyl_vlasov_flux_surf_mod2nod_tables_", tag, ".h"),
+        fname : sconcat(tablesOutdir, hname),
         disp(printf(false,"tables: ~a",fname)),
         fh : openw(fname),
         writeFluxSurfTabHeader(fh, c, v, bName[bInd], polyOrder),
         close(fh),
-        /* Nodal->modal (consumer projection) tables, for vlasov/ker/vlasov. */
-        fname : sconcat(tablesOutdir, "gkyl_vlasov_surf_nod2mod_tables_", c, "x", v, "v_", bName[bInd], "_p", polyOrder, ".h"),
+        fname : sconcat(tablesOutdir, "vlasov_flux_surf_mod2nod_tables_", tag, ".c"),
+        disp(printf(false,"storage: ~a",fname)),
+        fh : openw(fname),
+        writeSurfTabStorageTU(fh, hname),
+        close(fh),
+        /* Nodal->modal (consumer projection) tables + storage TU, for vlasov/ker/vlasov. */
+        hname : sconcat("gkyl_vlasov_surf_nod2mod_tables_", tag, ".h"),
+        fname : sconcat(tablesOutdir, hname),
         disp(printf(false,"tables: ~a",fname)),
         fh : openw(fname),
         writePrjTabHeader(fh, c, v, bName[bInd], polyOrder),
+        close(fh),
+        fname : sconcat(tablesOutdir, "vlasov_surf_nod2mod_tables_", tag, ".c"),
+        disp(printf(false,"storage: ~a",fname)),
+        fh : openw(fname),
+        writeSurfTabStorageTU(fh, hname),
         close(fh)
       )
     )
