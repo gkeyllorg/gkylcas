@@ -4,13 +4,15 @@
    kernels using them:
 
    gkyl_vlasov_flux_surf_mod2nod_tables_<c>x<v>v_<b>_p<p>.h  (ker/flux_vlasov)
+   vlasov_flux_surf_mod2nod_tables_<c>x<v>v_<b>_p<p>.c       (ker/flux_vlasov)
      MODAL->NODAL: everything the vlasov_{vel,conf}_flux_surf producers
      (E/phi/rad/B/hamil/nc_hamil alpha_quad + lax_flux_nodal) evaluate at
      surface nodes -- conf_ev/conf_dx, vel_ev/vel_dv/vel_nodes,
      vel_sparse_idx, vel_vol_dv, confsurf_ev, and the ph_* volume-basis
      factor tables with their gkyl_vlasov_surf_meta instances.
 
-   gkyl_vlasov_surf_nod2mod_tables_<c>x<v>v_<b>_p<p>.h  (ker/vlasov)
+   gkyl_vlasov_surf_nod2mod_tables_<c>x<v>v_<b>_p<p>.h       (ker/vlasov)
+   vlasov_surf_nod2mod_tables_<c>x<v>v_<b>_p<p>.c            (ker/vlasov)
      NODAL->MODAL: the prj_* projection tables the vlasov_(boundary_)surf*
      from-flux consumers use, with their gkyl_vlasov_prj_meta instances.
 
@@ -19,13 +21,19 @@
    SURFACE basis (prj_* shapes, quadrature weights folded in) -- transposes
    only in the abstract, over different bases, so the partition is exact.
 
-   All arrays are `static const` named vst_<tag>[_ho]_<item>, header-static
-   (per-TU copies) ON PURPOSE: GKYL_CU_DH kernels are compiled for both host
-   and device, and a header-static constant-initialized array is the one
-   storage class nvcc accepts from BOTH instantiations (an extern host
-   symbol is invisible to device code; a __device__ symbol is invisible to
-   the host copy). Arrays carry __attribute__((unused)) so kernels that
-   reference only a subset compile warning-free.
+   All arrays and metadata structs are named vst_<tag>[_ho]_<item> and use
+   single-definition external C linkage by default (`extern GKYL_CU_TABLE const`
+   inside `extern "C"`). Under nvcc, `GKYL_CU_TABLE` expands to `__device__` in
+   the device pass and to empty in the host pass, so relocatable device code
+   (`-dc` / `-rdc=true`) resolves each pass against one shared definition in the
+   companion storage `.c` file (which defines `GKYL_DEFINE_VLASOV_TABLES`
+   before including the header; keeping the prior `extern` declarations in
+   scope ensures C++/nvcc keeps external C linkage instead of C++ internal
+   linkage for `const`). Standalone translation units that cannot link
+   cross-TU device symbols (such as `-rdc=false` CUDA fast-path units) may
+   define `GKYL_STATIC_VLASOV_TABLES` before including the header to emit
+   TU-local `GKYL_CU_TABLE __attribute__((unused)) static const` definitions
+   instead; defining both macros triggers `#error`.
 
    Items (nPts = p+1, +1 in the ho variant; row index = node, column = basis fn):
      conf_ev        [nPts^c * NC]     bC_a(conf node i)
@@ -45,6 +53,7 @@
    last variable fastest; producers/consumers index n = i*NVn + j. */
 load("vlasov/vlasov/vlasov-basis.mac");
 load("vlasov/vlasov/nodal-lax-emit.mac");
+load(stringproc)$
 
 /* Symbol tag for a combo's table set: ser ho variants carry _ho; tensor p>1
    kernels are generated at the higher node count under the plain name; the
@@ -67,18 +76,35 @@ surfTabInclude(fh, cdim, vdim, basisFun, polyOrder) :=
 surfTabIncludeNod2Mod(fh, cdim, vdim, basisFun, polyOrder) :=
   printf(fh, "#include <gkyl_vlasov_surf_nod2mod_tables_~ax~av_~a_p~a.h> ~%", cdim, vdim, basisFun, polyOrder)$
 
+/* Emit matching extern declaration (to declFh) and GKYL_VST_QUAL definition
+   opener (to defFh) for a 1D table array. */
+emitTabArrayBegin(declFh, defFh, ctype, name, len) := (
+  printf(declFh, "extern GKYL_CU_TABLE const ~a ~a[~a];~%", ctype, name, len),
+  printf(defFh, "GKYL_VST_QUAL ~a ~a[~a] = {~%", ctype, name, len)
+)$
+
+emitTabArrayEnd(defFh) := printf(defFh, "};~%")$
+
+/* Emit matching extern declaration and GKYL_VST_QUAL definition for a scalar
+   metadata struct (initStr is the brace-enclosed initializer). */
+emitTabStruct(declFh, defFh, ctype, name, initStr) := (
+  printf(declFh, "extern GKYL_CU_TABLE const ~a ~a;~%", ctype, name),
+  printf(defFh, "GKYL_VST_QUAL ~a ~a = ~a;~%", ctype, name, initStr)
+)$
+
 /* Emit exprs evaluated at nodes as a flattened [length(nodes)*length(exprs)]
-   static const double array (row = node, column = expr). */
-emitTabMatrix(fh, name, exprs, vars, nodes) := block([i, a, sub],
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a[~a] = { ~%", name, length(nodes)*length(exprs)),
+   double table array (row = node, column = expr): extern decl to declFh,
+   GKYL_VST_QUAL def to defFh. */
+emitTabMatrix(declFh, defFh, name, exprs, vars, nodes) := block([i, a, sub],
+  emitTabArrayBegin(declFh, defFh, "double", name, length(nodes)*length(exprs)),
   for i : 1 thru length(nodes) do (
     sub : if listp(nodes[i])
           then makelist(vars[d] = nodes[i][d], d, 1, length(vars))
           else [],
     for a : 1 thru length(exprs) do
-      printf(fh, "  ~a, ~%", float(expand(subst(sub, exprs[a]))))
+      printf(defFh, "  ~a,~%", float(expand(subst(sub, exprs[a]))))
   ),
-  printf(fh, "}; ~%")
+  emitTabArrayEnd(defFh)
 )$
 
 /* Sign-aware dedup of a list of edge-evaluated shapes into an accumulating
@@ -138,16 +164,16 @@ laxDerivSizes(fact, normalVar, dvar) := block([psiShapes, NM, dd, m],
   length(dd[1])
 )$
 
-emitTabIntArray(fh, name, vals) := block([k],
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const int ~a[~a] = { ~%", name, length(vals)),
-  for k : 1 thru length(vals) do printf(fh, "  ~a, ~%", vals[k]),
-  printf(fh, "}; ~%")
+emitTabIntArray(declFh, defFh, name, vals) := block([k],
+  emitTabArrayBegin(declFh, defFh, "int", name, length(vals)),
+  for k : 1 thru length(vals) do printf(defFh, "  ~a,~%", vals[k]),
+  emitTabArrayEnd(defFh)
 )$
 
-emitTabDoubleArray(fh, name, vals) := block([k],
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a[~a] = { ~%", name, length(vals)),
-  for k : 1 thru length(vals) do printf(fh, "  ~a, ~%", float(expand(vals[k]))),
-  printf(fh, "}; ~%")
+emitTabDoubleArray(declFh, defFh, name, vals) := block([k],
+  emitTabArrayBegin(declFh, defFh, "double", name, length(vals)),
+  for k : 1 thru length(vals) do printf(defFh, "  ~a,~%", float(expand(vals[k]))),
+  emitTabArrayEnd(defFh)
 )$
 
 /* Projection tables for the from-flux surface-update CONSUMERS
@@ -176,7 +202,7 @@ emitTabDoubleArray(fh, name, vals) := block([k],
    (out_off/out_mode, ordered by surface mode k) makes distinct k write
    DISJOINT out coefficients: one GPU thread per surface mode needs no
    atomics. Returns [NK, NA, NMV, NO, NI]. */
-writeConsumerProjTables(fh, prefix, bP, bSurfP, outerVars, normalVar, innerVars, nPtsOuter, nPtsInner) := block(
+writeConsumerProjTables(declFh, defFh, prefix, bP, bSurfP, outerVars, normalVar, innerVars, nPtsOuter, nPtsInner) := block(
   [surfVars, NP, NK, factOuter, factInner, fact, chiShapes, psiShapes, coefL,
    kamap, kbmap, NA, NMV, nodesO, wO, nodesI, wI, NO, NI, ow, refn, i, j, a, b,
    d, k, m, q, s, sub, restL, restR, coeffsL, coeffsR, nzL, nzR, smode, clm,
@@ -218,26 +244,26 @@ writeConsumerProjTables(fh, prefix, bP, bSurfP, outerVars, normalVar, innerVars,
       error("writeConsumerProjTables: inner weight sum mismatch")
   ),
   NO : length(nodesO), NI : length(nodesI),
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a_Cw[~a] = { ~%", prefix, NO*NA),
+  emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, "_Cw"), NO*NA),
   for i : 1 thru NO do (
     sub : if listp(nodesO[i])
           then makelist(outerVars[d] = nodesO[i][d], d, 1, length(outerVars))
           else [],
     for a : 1 thru NA do
-      printf(fh, "  ~a, ~%", float(expand(wO[i]*subst(sub, chiShapes[a]))))
+      printf(defFh, "  ~a,~%", float(expand(wO[i]*subst(sub, chiShapes[a]))))
   ),
-  printf(fh, "}; ~%"),
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a_Vw[~a] = { ~%", prefix, NI*NMV),
+  emitTabArrayEnd(defFh),
+  emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, "_Vw"), NI*NMV),
   for j : 1 thru NI do (
     sub : if listp(nodesI[j])
           then makelist(innerVars[d] = nodesI[j][d], d, 1, length(innerVars))
           else [],
     for b : 1 thru NMV do
-      printf(fh, "  ~a, ~%", float(expand(wI[j]*subst(sub, psiShapes[b]))))
+      printf(defFh, "  ~a,~%", float(expand(wI[j]*subst(sub, psiShapes[b]))))
   ),
-  printf(fh, "}; ~%"),
-  emitTabIntArray(fh, sconcat(prefix, "_kamap"), kamap),
-  emitTabIntArray(fh, sconcat(prefix, "_kbmap"), kbmap),
+  emitTabArrayEnd(defFh),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_kamap"), kamap),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_kbmap"), kbmap),
   /* kbmap inverted to CSR form (boff[b] .. boff[b+1]-1 index the surface
      modes k with kbmap[k] = b, in increasing k), for the projection that
      contracts the inner nodes once per inner mode b and then finishes every
@@ -249,8 +275,8 @@ writeConsumerProjTables(fh, prefix, bP, bSurfP, outerVars, normalVar, innerVars,
       for k : 1 thru NK do if kbmap[k] = b then bks : endcons(k-1, bks),
       boff[b+2] : length(bks)
     ),
-    emitTabIntArray(fh, sconcat(prefix, "_boff"), boff),
-    emitTabIntArray(fh, sconcat(prefix, "_bks"), bks)
+    emitTabIntArray(declFh, defFh, sconcat(prefix, "_boff"), boff),
+    emitTabIntArray(declFh, defFh, sconcat(prefix, "_bks"), bks)
   ),
   /* Volume-increment maps: restriction of each bP_m to the two edges. */
   smode : makelist(0, m, 1, NP),
@@ -289,10 +315,10 @@ writeConsumerProjTables(fh, prefix, bP, bSurfP, outerVars, normalVar, innerVars,
   ),
   if length(modeL) # NP then
     error("writeConsumerProjTables: CSR mode count mismatch"),
-  emitTabIntArray(fh, sconcat(prefix, "_out_off"), offL),
-  emitTabIntArray(fh, sconcat(prefix, "_out_mode"), modeL),
-  emitTabDoubleArray(fh, sconcat(prefix, "_out_cl"), clL),
-  emitTabDoubleArray(fh, sconcat(prefix, "_out_cr"), crL),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_out_off"), offL),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_out_mode"), modeL),
+  emitTabDoubleArray(declFh, defFh, sconcat(prefix, "_out_cl"), clL),
+  emitTabDoubleArray(declFh, defFh, sconcat(prefix, "_out_cr"), crL),
   /* Transposed per-VOLUME-mode maps (the volume-mode-ownership framing of
      the GPU `_mode` functions): thread m owns out[m] exclusively across the
      whole update -- pm_a/pm_b are the Cw/Vw shape columns of m's surface
@@ -304,11 +330,11 @@ writeConsumerProjTables(fh, prefix, bP, bSurfP, outerVars, normalVar, innerVars,
      slower in hyper_dg -- so the CPU wrappers loop the CSR arrays above
      (flop-minimal surface-mode framing, disjoint mode groups per
      direction) and only the GPU launch composes the pm_ maps. */
-  emitTabIntArray(fh, sconcat(prefix, "_pm_s"), makelist(smode[m]-1, m, 1, NP)),
-  emitTabIntArray(fh, sconcat(prefix, "_pm_a"), makelist(kamap[smode[m]], m, 1, NP)),
-  emitTabIntArray(fh, sconcat(prefix, "_pm_b"), makelist(kbmap[smode[m]], m, 1, NP)),
-  emitTabDoubleArray(fh, sconcat(prefix, "_pm_cl"), makelist(clm[m], m, 1, NP)),
-  emitTabDoubleArray(fh, sconcat(prefix, "_pm_cr"), makelist(crm[m], m, 1, NP)),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_pm_s"), makelist(smode[m]-1, m, 1, NP)),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_pm_a"), makelist(kamap[smode[m]], m, 1, NP)),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_pm_b"), makelist(kbmap[smode[m]], m, 1, NP)),
+  emitTabDoubleArray(declFh, defFh, sconcat(prefix, "_pm_cl"), makelist(clm[m], m, 1, NP)),
+  emitTabDoubleArray(declFh, defFh, sconcat(prefix, "_pm_cr"), makelist(crm[m], m, 1, NP)),
   [NK, NA, NMV, NO, NI]
 )$
 
@@ -357,7 +383,7 @@ emitPrjProjection(fh, pre, sname, idx, off, fluxL, fluxR) := block([kexpr],
    with their maps/coefficient copies, for the phase-Hamiltonian dH/dv_k;
    k indexes psiDerivVars, which both call sites pass as the FULL varsV so
    Vd<k> pairs with global velocity direction k+1. */
-writePhaseFactorTables(fh, prefix, bP, outerVars, normalVar, innerVars,
+writePhaseFactorTables(declFh, defFh, prefix, bP, outerVars, normalVar, innerVars,
                        nodesOuter, nodesInner, derivVar, psiDerivVars, outerDerivVars) := block(
   [fact, ed, chiShapes, psiShapes, coefL, NA, NM, NB, NO, NI, k, m, i, sub],
   fact : laxFactorizeBasis(bP, outerVars, cons(normalVar, innerVars)),
@@ -365,17 +391,17 @@ writePhaseFactorTables(fh, prefix, bP, outerVars, normalVar, innerVars,
   chiShapes : fact[1], psiShapes : fact[2], coefL : fact[3],
   NA : length(chiShapes), NM : length(psiShapes), NB : length(coefL),
   NO : length(nodesOuter), NI : length(nodesInner),
-  emitTabMatrix(fh, sconcat(prefix, "_Cm"), chiShapes, outerVars, nodesOuter),
+  emitTabMatrix(declFh, defFh, sconcat(prefix, "_Cm"), chiShapes, outerVars, nodesOuter),
   if not(derivVar = false) then
-    emitTabMatrix(fh, sconcat(prefix, "_CmD"),
+    emitTabMatrix(declFh, defFh, sconcat(prefix, "_CmD"),
       makelist(diff(chiShapes[k], derivVar), k, 1, NA), outerVars, nodesOuter),
   if not(outerDerivVars = false) then
     for k : 1 thru length(outerDerivVars) do
-      emitTabMatrix(fh, sconcat(prefix, "_CmDx", k-1),
+      emitTabMatrix(declFh, defFh, sconcat(prefix, "_CmDx", k-1),
         makelist(diff(chiShapes[m], outerDerivVars[k]), m, 1, NA), outerVars, nodesOuter),
   /* One V matrix serves both edges: psi(-1,.) = +/- psi(+1,.) (parity of the
      normal factor); the sign is folded into the per-edge coefficient copies. */
-  emitTabMatrix(fh, sconcat(prefix, "_V"), ed[1], innerVars, nodesInner),
+  emitTabMatrix(declFh, defFh, sconcat(prefix, "_V"), ed[1], innerVars, nodesInner),
   /* Stage-1 tables with the per-edge coefficient folded in,
        Wl[k*NI + j] = coefl[k] * V[j][vlmap[k]],  Wr likewise,
      so the producer does one FMA per (mode, inner node) term, W*f[k]; laid
@@ -386,24 +412,24 @@ writePhaseFactorTables(fh, prefix, bP, outerVars, normalVar, innerVars,
       nm : if side = 1 then "_Wl" else "_Wr",
       sgn : if side = 1 then ed[4] else ed[5],
       vmap : if side = 1 then ed[2] else ed[3],
-      printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a~a[~a] = { ~%", prefix, nm, NB*NI),
+      emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, nm), NB*NI),
       for k : 1 thru NB do
         for j : 1 thru NI do (
           sub : if listp(nodesInner[j])
                 then makelist(innerVars[d] = nodesInner[j][d], d, 1, length(innerVars))
                 else [],
-          printf(fh, "  ~a, ~%", float(expand(sgn[k]*coefL[k]*subst(sub, ed[1][vmap[k]+1]))))
+          printf(defFh, "  ~a,~%", float(expand(sgn[k]*coefL[k]*subst(sub, ed[1][vmap[k]+1]))))
         ),
-      printf(fh, "}; ~%")
+      emitTabArrayEnd(defFh)
     )
   ),
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a_coefl[~a] = { ~%", prefix, NB),
-  for k : 1 thru NB do printf(fh, "  ~a, ~%", float(expand(ed[4][k]*coefL[k]))),
-  printf(fh, "}; ~%"),
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a_coefr[~a] = { ~%", prefix, NB),
-  for k : 1 thru NB do printf(fh, "  ~a, ~%", float(expand(ed[5][k]*coefL[k]))),
-  printf(fh, "}; ~%"),
-  emitTabIntArray(fh, sconcat(prefix, "_cmap"), fact[4]),
+  emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, "_coefl"), NB),
+  for k : 1 thru NB do printf(defFh, "  ~a,~%", float(expand(ed[4][k]*coefL[k]))),
+  emitTabArrayEnd(defFh),
+  emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, "_coefr"), NB),
+  for k : 1 thru NB do printf(defFh, "  ~a,~%", float(expand(ed[5][k]*coefL[k]))),
+  emitTabArrayEnd(defFh),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_cmap"), fact[4]),
   /* cmap inverted to CSR form (aoff[a] .. aoff[a+1]-1 index the k with
      cmap[k] = a, in increasing k), for the stage-1 producer that computes one
      (inner node, outer shape) entry G[j][a] per call. Increasing k keeps the
@@ -415,11 +441,11 @@ writePhaseFactorTables(fh, prefix, bP, outerVars, normalVar, innerVars,
       for k : 1 thru NB do if fact[4][k] = a then aks : endcons(k-1, aks),
       aoff[a+2] : length(aks)
     ),
-    emitTabIntArray(fh, sconcat(prefix, "_aoff"), aoff),
-    emitTabIntArray(fh, sconcat(prefix, "_aks"), aks)
+    emitTabIntArray(declFh, defFh, sconcat(prefix, "_aoff"), aoff),
+    emitTabIntArray(declFh, defFh, sconcat(prefix, "_aks"), aks)
   ),
-  emitTabIntArray(fh, sconcat(prefix, "_vlmap"), ed[2]),
-  emitTabIntArray(fh, sconcat(prefix, "_vrmap"), ed[3]),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_vlmap"), ed[2]),
+  emitTabIntArray(declFh, defFh, sconcat(prefix, "_vrmap"), ed[3]),
   if not(psiDerivVars = false) then block([dd, dV, dcl, dcr, kk],
     /* psi-derivative edge matrices for the phase-Hamiltonian dH/dv_k:
        sign-aware dedup across BOTH edges into one matrix per k (most
@@ -431,26 +457,26 @@ writePhaseFactorTables(fh, prefix, bP, outerVars, normalVar, innerVars,
       dcl : dd,
       dd : laxSignDedup(dV, makelist(subst(normalVar = -1, diff(psiShapes[m], psiDerivVars[k])), m, 1, NM)),
       dV : dd[1],
-      emitTabMatrix(fh, sconcat(prefix, "_Vd", k-1), dV, innerVars, nodesInner),
-      emitTabIntArray(fh, sconcat(prefix, "_vld", k-1, "map"),
+      emitTabMatrix(declFh, defFh, sconcat(prefix, "_Vd", k-1), dV, innerVars, nodesInner),
+      emitTabIntArray(declFh, defFh, sconcat(prefix, "_vld", k-1, "map"),
         makelist(dcl[2][fact[5][kk] + 1], kk, 1, NB)),
-      emitTabIntArray(fh, sconcat(prefix, "_vrd", k-1, "map"),
+      emitTabIntArray(declFh, defFh, sconcat(prefix, "_vrd", k-1, "map"),
         makelist(dd[2][fact[5][kk] + 1], kk, 1, NB)),
-      printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a_dcoefl~a[~a] = { ~%", prefix, k-1, NB),
-      for kk : 1 thru NB do printf(fh, "  ~a, ~%", float(expand(dcl[3][fact[5][kk] + 1]*coefL[kk]))),
-      printf(fh, "}; ~%"),
-      printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double ~a_dcoefr~a[~a] = { ~%", prefix, k-1, NB),
-      for kk : 1 thru NB do printf(fh, "  ~a, ~%", float(expand(dd[3][fact[5][kk] + 1]*coefL[kk]))),
-      printf(fh, "}; ~%")
+      emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, "_dcoefl", k-1), NB),
+      for kk : 1 thru NB do printf(defFh, "  ~a,~%", float(expand(dcl[3][fact[5][kk] + 1]*coefL[kk]))),
+      emitTabArrayEnd(defFh),
+      emitTabArrayBegin(declFh, defFh, "double", sconcat(prefix, "_dcoefr", k-1), NB),
+      for kk : 1 thru NB do printf(defFh, "  ~a,~%", float(expand(dd[3][fact[5][kk] + 1]*coefL[kk]))),
+      emitTabArrayEnd(defFh)
     )
   ),
   [NA, length(ed[1])]
 )$
 
-/* Write one lo- or ho-variant table set for a combo into fh. */
-writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := block(
+/* Write one lo- or ho-variant table set for a combo into (declFh, defFh). */
+writeSurfTabVariant(declFh, defFh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := block(
   [varsC, bC, varsV, bV, varsP, bP, binfo, nPtsConf, nPtsVel, nodes_conf,
-   nodes_vel, d, k, vv, svv, sparseIdx, b],
+   nodes_vel, d, i, k, vv, svv, sparseIdx, b],
   [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis(basisFun, cdim, vdim, polyOrder),
   /* Node counts per direction TYPE (anisotropic for the tensor p=1 hybrid:
      conf 2/dim always, vel 3 lo / 4 ho; identical for ser/tensor). */
@@ -459,29 +485,29 @@ writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) :=
   nPtsVel : binfo[6],
 
   nodes_conf : gaussOrd(nPtsConf, cdim),
-  emitTabMatrix(fh, sconcat("vst_", tag, "_conf_ev"), bC, varsC, nodes_conf),
+  emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_conf_ev"), bC, varsC, nodes_conf),
   for d : 1 thru min(cdim, vdim) do
-    emitTabMatrix(fh, sconcat("vst_", tag, "_conf_dx", d-1),
+    emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_conf_dx", d-1),
       makelist(diff(bC[a], varsC[d]), a, 1, length(bC)), varsC, nodes_conf),
 
   for d : 1 thru vdim do (
     vv : varsV[d],
     svv : delete(vv, varsV),
     nodes_vel : if vdim > 1 then gaussOrd(nPtsVel, vdim-1) else [1],
-    emitTabMatrix(fh, sconcat("vst_", tag, "_vel_ev_v", d-1),
+    emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_vel_ev_v", d-1),
       makelist(subst(vv = -1, bV[b]), b, 1, length(bV)), svv, nodes_vel),
     if vdim > 1 then (
       /* Reference coordinates of the transverse velocity nodes, for producers
          that need v at the node (e.g. the triad omega = vTrans.Pi terms). */
-      printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const double vst_~a_vel_nodes_v~a[~a] = { ~%", tag, d-1, length(nodes_vel)*(vdim-1)),
+      emitTabArrayBegin(declFh, defFh, "double", sconcat("vst_", tag, "_vel_nodes_v", d-1), length(nodes_vel)*(vdim-1)),
       for i : 1 thru length(nodes_vel) do
         for k : 1 thru vdim-1 do
-          printf(fh, "  ~a, ~%", float(nodes_vel[i][k])),
-      printf(fh, "}; ~%")
+          printf(defFh, "  ~a,~%", float(nodes_vel[i][k])),
+      emitTabArrayEnd(defFh)
     ),
     for k : 1 thru vdim do (
       if k # d then
-        emitTabMatrix(fh, sconcat("vst_", tag, "_vel_dv", k-1, "_v", d-1),
+        emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_vel_dv", k-1, "_v", d-1),
           makelist(subst(vv = -1, diff(bV[b], varsV[k])), b, 1, length(bV)), svv, nodes_vel)
     )
   ),
@@ -492,10 +518,7 @@ writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) :=
   for b : 1 thru length(bV) do
     if length(intersection(setify(listofvars(bV[b])), setify(varsV))) <= 1 then
       sparseIdx : endcons(b-1, sparseIdx),
-  printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const int vst_~a_vel_sparse_idx[~a] = { ~%", tag, length(sparseIdx)),
-  for b : 1 thru length(sparseIdx) do
-    printf(fh, "  ~a, ~%", sparseIdx[b]),
-  printf(fh, "}; ~%"),
+  emitTabIntArray(declFh, defFh, sconcat("vst_", tag, "_vel_sparse_idx"), sparseIdx),
 
   /* Phase-factor tables for the velocity-direction surfaces (lax +
      hamil_phase producers). CmD only where the -grad_x(H) producer exists
@@ -505,11 +528,13 @@ writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) :=
     vv : varsV[d],
     svv : delete(vv, varsV),
     nodes_vel : if vdim > 1 then gaussOrd(nPtsVel, vdim-1) else [1],
-    sz : writePhaseFactorTables(fh, sconcat("vst_", tag, "_ph_v", d-1), bP,
+    sz : writePhaseFactorTables(declFh, defFh, sconcat("vst_", tag, "_ph_v", d-1), bP,
       varsC, vv, svv, nodes_conf, nodes_vel,
       if d <= min(cdim, vdim) then varsC[d] else false, varsV, varsC),
-    printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const struct gkyl_vlasov_surf_meta vst_~a_ph_v~a_meta = { .nb = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .ns = ~a, .fhat_off = ~a }; ~%",
-      tag, d-1, length(bP), sz[1], sz[2], length(nodes_conf), length(nodes_vel), length(sparseIdx), (d-1)*length(nodes_conf)*length(nodes_vel))
+    emitTabStruct(declFh, defFh, "struct gkyl_vlasov_surf_meta",
+      sconcat("vst_", tag, "_ph_v", d-1, "_meta"),
+      printf(false, "{ .nb = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .ns = ~a, .fhat_off = ~a }",
+        length(bP), sz[1], sz[2], length(nodes_conf), length(nodes_vel), length(sparseIdx), (d-1)*length(nodes_conf)*length(nodes_vel)))
   ),
 
   /* Configuration-direction surface tables (triad/phase conf-flux: lax +
@@ -518,32 +543,34 @@ writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) :=
   if (basisFun = "ser" or (basisFun = "tensor" and polyOrder = 1)) then block([surfCVars, nodes_crem, nodes_vvol, cv, sz],
     nodes_vvol : gaussOrd(nPtsVel, vdim),
     for k : 1 thru vdim do
-      emitTabMatrix(fh, sconcat("vst_", tag, "_vel_vol_dv", k-1),
+      emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_vel_vol_dv", k-1),
         makelist(diff(bV[b], varsV[k]), b, 1, length(bV)), varsV, nodes_vvol),
     for d : 1 thru cdim do block([szp],
       cv : varsC[d],
       surfCVars : delete(cv, varsC),
       nodes_crem : if cdim > 1 then gaussOrd(nPtsConf, cdim-1) else [1],
-      emitTabMatrix(fh, sconcat("vst_", tag, "_confsurf_x", d-1, "_ev_l"),
+      emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_confsurf_x", d-1, "_ev_l"),
         makelist(subst(cv = 1, bC[b]), b, 1, length(bC)), surfCVars, nodes_crem),
-      emitTabMatrix(fh, sconcat("vst_", tag, "_confsurf_x", d-1, "_ev_r"),
+      emitTabMatrix(declFh, defFh, sconcat("vst_", tag, "_confsurf_x", d-1, "_ev_r"),
         makelist(subst(cv = -1, bC[b]), b, 1, length(bC)), surfCVars, nodes_crem),
-      sz : writePhaseFactorTables(fh, sconcat("vst_", tag, "_ph_x", d-1), bP,
+      sz : writePhaseFactorTables(declFh, defFh, sconcat("vst_", tag, "_ph_x", d-1), bP,
         surfCVars, cv, varsV, nodes_crem, nodes_vvol, false, varsV, false),
-      printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const struct gkyl_vlasov_surf_meta vst_~a_ph_x~a_meta = { .nb = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .ns = ~a, .fhat_off = ~a }; ~%",
-        tag, d-1, length(bP), sz[1], sz[2], length(nodes_crem), length(nodes_vvol), length(sparseIdx), (d-1)*length(nodes_crem)*length(nodes_vvol))
+      emitTabStruct(declFh, defFh, "struct gkyl_vlasov_surf_meta",
+        sconcat("vst_", tag, "_ph_x", d-1, "_meta"),
+        printf(false, "{ .nb = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .ns = ~a, .fhat_off = ~a }",
+          length(bP), sz[1], sz[2], length(nodes_crem), length(nodes_vvol), length(sparseIdx), (d-1)*length(nodes_crem)*length(nodes_vvol)))
     )
   )
 )$
 
 /* Write one lo- or ho-variant nodal->modal (consumer projection) table set
-   for a combo into fh: prj_{v,x}<d> tables + gkyl_vlasov_prj_meta instances
-   for every from-flux consumer surface (velocity directions for all bases;
-   configuration directions for Serendipity and the tensor p=1 hybrid,
+   for a combo into (declFh, defFh): prj_{v,x}<d> tables + gkyl_vlasov_prj_meta
+   instances for every from-flux consumer surface (velocity directions for all
+   bases; configuration directions for Serendipity and the tensor p=1 hybrid,
    mirroring the stream-consumer coverage: tensor p>1 streams through the
    vlasov_hamil_vel_*_surfx kernels, which use no tables). Surface bases
    stay p=polyOrder in the ho variant; only the node set widens. */
-writePrjTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := block(
+writePrjTabVariant(declFh, defFh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := block(
   [varsC, bC, varsV, bV, varsP, bP, binfo, nPtsConf, nPtsVel, nodes_conf,
    nodes_vel, nodes_crem, nodes_vvol, d, vv, svv, cv, surfCVars, szp],
   [varsC, bC, varsV, bV, varsP, bP] : loadVlasovBasis(basisFun, cdim, vdim, polyOrder),
@@ -555,11 +582,13 @@ writePrjTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := 
     vv : varsV[d],
     svv : delete(vv, varsV),
     nodes_vel : if vdim > 1 then gaussOrd(nPtsVel, vdim-1) else [1],
-    szp : writeConsumerProjTables(fh, sconcat("vst_", tag, "_prj_v", d-1), bP,
+    szp : writeConsumerProjTables(declFh, defFh, sconcat("vst_", tag, "_prj_v", d-1), bP,
       basisFromVars(vlasovBtype(basisFun, polyOrder), delete(vv, varsP), polyOrder),
       varsC, vv, svv, nPtsConf, nPtsVel),
-    printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const struct gkyl_vlasov_prj_meta vst_~a_prj_v~a_meta = { .nk = ~a, .np = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .fhat_off = ~a }; ~%",
-      tag, d-1, szp[1], length(bP), szp[2], szp[3], szp[4], szp[5], (d-1)*szp[4]*szp[5])
+    emitTabStruct(declFh, defFh, "struct gkyl_vlasov_prj_meta",
+      sconcat("vst_", tag, "_prj_v", d-1, "_meta"),
+      printf(false, "{ .nk = ~a, .np = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .fhat_off = ~a }",
+        szp[1], length(bP), szp[2], szp[3], szp[4], szp[5], (d-1)*szp[4]*szp[5]))
   ),
   if (basisFun = "ser" or (basisFun = "tensor" and polyOrder = 1)) then (
     for d : 1 thru cdim do block([],
@@ -567,13 +596,55 @@ writePrjTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := 
       surfCVars : delete(cv, varsC),
       nodes_crem : if cdim > 1 then gaussOrd(nPtsConf, cdim-1) else [1],
       nodes_vvol : gaussOrd(nPtsVel, vdim),
-      szp : writeConsumerProjTables(fh, sconcat("vst_", tag, "_prj_x", d-1), bP,
+      szp : writeConsumerProjTables(declFh, defFh, sconcat("vst_", tag, "_prj_x", d-1), bP,
         basisFromVars(vlasovBtype(basisFun, polyOrder), delete(cv, varsP), polyOrder),
         surfCVars, cv, varsV, nPtsConf, nPtsVel),
-      printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const struct gkyl_vlasov_prj_meta vst_~a_prj_x~a_meta = { .nk = ~a, .np = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .fhat_off = ~a }; ~%",
-        tag, d-1, szp[1], length(bP), szp[2], szp[3], szp[4], szp[5], (d-1)*szp[4]*szp[5])
+      emitTabStruct(declFh, defFh, "struct gkyl_vlasov_prj_meta",
+        sconcat("vst_", tag, "_prj_x", d-1, "_meta"),
+        printf(false, "{ .nk = ~a, .np = ~a, .na = ~a, .nmv = ~a, .no = ~a, .ni = ~a, .fhat_off = ~a }",
+          szp[1], length(bP), szp[2], szp[3], szp[4], szp[5], (d-1)*szp[4]*szp[5]))
     )
   )
+)$
+
+/* Write the shared header envelope around collected extern declarations and
+   GKYL_VST_QUAL definitions so default extern linkage, GKYL_DEFINE_VLASOV_TABLES
+   single-definition storage TUs, and GKYL_STATIC_VLASOV_TABLES TU-local copies
+   share one canonical layout across both mod2nod and nod2mod headers. */
+writeSurfTabHeaderFrame(fh, bannerLines, metaHeader, declStr, defStr) := block([line],
+  printf(fh, "#pragma once~%"),
+  for line in bannerLines do printf(fh, "// ~a~%", line),
+  printf(fh, "#include <gkyl_util.h>~%"),
+  printf(fh, "#include <~a>~%", metaHeader),
+  printf(fh, "#if defined(GKYL_DEFINE_VLASOV_TABLES) && defined(GKYL_STATIC_VLASOV_TABLES)~%"),
+  printf(fh, "#error \"GKYL_DEFINE_VLASOV_TABLES and GKYL_STATIC_VLASOV_TABLES are mutually exclusive\"~%"),
+  printf(fh, "#endif~%"),
+  printf(fh, "#ifdef __cplusplus~%"),
+  printf(fh, "extern \"C\" {~%"),
+  printf(fh, "#endif~%"),
+  printf(fh, "#ifndef GKYL_STATIC_VLASOV_TABLES~%"),
+  printf(fh, "~a", declStr),
+  printf(fh, "#endif~%"),
+  printf(fh, "#if defined(GKYL_DEFINE_VLASOV_TABLES) || defined(GKYL_STATIC_VLASOV_TABLES)~%"),
+  printf(fh, "#if defined(GKYL_STATIC_VLASOV_TABLES)~%"),
+  printf(fh, "#define GKYL_VST_QUAL GKYL_CU_TABLE __attribute__((unused)) static const~%"),
+  printf(fh, "#elif defined(GKYL_DEFINE_VLASOV_TABLES)~%"),
+  printf(fh, "#define GKYL_VST_QUAL GKYL_CU_TABLE const~%"),
+  printf(fh, "#endif~%"),
+  printf(fh, "~a", defStr),
+  printf(fh, "#undef GKYL_VST_QUAL~%"),
+  printf(fh, "#endif~%"),
+  printf(fh, "#ifdef __cplusplus~%"),
+  printf(fh, "}~%"),
+  printf(fh, "#endif~%")
+)$
+
+/* Write the 3-line single-definition storage TU that defines all tables
+   declared in headerName with external C linkage. */
+writeSurfTabStorageTU(fh, headerName) := (
+  printf(fh, "// Single-definition storage TU for ~a.~%", headerName),
+  printf(fh, "#define GKYL_DEFINE_VLASOV_TABLES~%"),
+  printf(fh, "#include <~a>~%", headerName)
 )$
 
 /* Write the full modal->nodal (producer) header for a combo: lo tables
@@ -581,47 +652,61 @@ writePrjTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, useHigherOrder) := 
    node count under the plain name, so tensor combos get a single set at
    nPts = p+2). Lives in vlasov/ker/flux_vlasov next to its consumers, the
    vlasov_{vel,conf}_flux_surf producer kernels. */
-writeFluxSurfTabHeader(fh, cdim, vdim, basisFun, polyOrder) := block([tag],
+writeFluxSurfTabHeader(fh, cdim, vdim, basisFun, polyOrder) := block(
+  [tag, declFh, defFh, declStr, defStr],
   tag : sconcat(cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),
-  printf(fh, "#pragma once ~%"),
-  printf(fh, "// Generated nodal surface-evaluation (MODAL->NODAL) tables for the ~%"),
-  printf(fh, "// alpha_quad producers and lax_flux_nodal kernels (see ~%"),
-  printf(fh, "// surf-eval-tables.mac). Header-static so both host and device ~%"),
-  printf(fh, "// instantiations of GKYL_CU_DH kernels can read them; unused arrays ~%"),
-  printf(fh, "// are elided per TU. ~%"),
-  printf(fh, "#include <gkyl_util.h> ~%"),
-  printf(fh, "#include <gkyl_vlasov_flux_surf_mod2nod_meta.h> ~%"),
+  declFh : make_string_output_stream(),
+  defFh : make_string_output_stream(),
   if (basisFun = "tensor" and polyOrder > 1) then (
-    writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, true)
+    writeSurfTabVariant(declFh, defFh, tag, cdim, vdim, basisFun, polyOrder, true)
   )
   else (
     /* ser (lo + ho at p>1) and the tensor p=1 hybrid (lo conf2/vel3 +
        ho conf2/vel4, ho in velocity directions only). */
-    writeSurfTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, false),
+    writeSurfTabVariant(declFh, defFh, tag, cdim, vdim, basisFun, polyOrder, false),
     if (polyOrder > 1 or basisFun = "tensor") then
-      writeSurfTabVariant(fh, sconcat(tag, "_ho"), cdim, vdim, basisFun, polyOrder, true)
-  )
+      writeSurfTabVariant(declFh, defFh, sconcat(tag, "_ho"), cdim, vdim, basisFun, polyOrder, true)
+  ),
+  declStr : get_output_stream_string(declFh),
+  defStr : get_output_stream_string(defFh),
+  close(declFh),
+  close(defFh),
+  writeSurfTabHeaderFrame(fh,
+    ["Generated nodal surface-evaluation (MODAL->NODAL) tables for the",
+     "alpha_quad producers and lax_flux_nodal kernels (see",
+     "surf-eval-tables.mac). Declares extern C-linkage tables by default;",
+     "define GKYL_DEFINE_VLASOV_TABLES in one storage TU to emit single",
+     "definitions, or GKYL_STATIC_VLASOV_TABLES for TU-local copies",
+     "(e.g. standalone -rdc=false CUDA units)."],
+    "gkyl_vlasov_flux_surf_mod2nod_meta.h", declStr, defStr)
 )$
 
 /* Write the full nodal->modal (consumer projection) header for a combo,
    same lo/ho variant logic. Lives in vlasov/ker/vlasov next to its
    consumers, the vlasov_(boundary_)(ho_)surf* kernels. */
-writePrjTabHeader(fh, cdim, vdim, basisFun, polyOrder) := block([tag],
+writePrjTabHeader(fh, cdim, vdim, basisFun, polyOrder) := block(
+  [tag, declFh, defFh, declStr, defStr],
   tag : sconcat(cdim, "x", vdim, "v_", basisFun, "_p", polyOrder),
-  printf(fh, "#pragma once ~%"),
-  printf(fh, "// Generated projection (NODAL->MODAL) tables for the from-flux ~%"),
-  printf(fh, "// vlasov_(boundary_)(ho_)surf* consumer kernels (see ~%"),
-  printf(fh, "// surf-eval-tables.mac). Header-static so both host and device ~%"),
-  printf(fh, "// instantiations of GKYL_CU_DH kernels can read them; unused arrays ~%"),
-  printf(fh, "// are elided per TU. ~%"),
-  printf(fh, "#include <gkyl_util.h> ~%"),
-  printf(fh, "#include <gkyl_vlasov_surf_nod2mod_meta.h> ~%"),
+  declFh : make_string_output_stream(),
+  defFh : make_string_output_stream(),
   if (basisFun = "tensor" and polyOrder > 1) then (
-    writePrjTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, true)
+    writePrjTabVariant(declFh, defFh, tag, cdim, vdim, basisFun, polyOrder, true)
   )
   else (
-    writePrjTabVariant(fh, tag, cdim, vdim, basisFun, polyOrder, false),
+    writePrjTabVariant(declFh, defFh, tag, cdim, vdim, basisFun, polyOrder, false),
     if (polyOrder > 1 or basisFun = "tensor") then
-      writePrjTabVariant(fh, sconcat(tag, "_ho"), cdim, vdim, basisFun, polyOrder, true)
-  )
+      writePrjTabVariant(declFh, defFh, sconcat(tag, "_ho"), cdim, vdim, basisFun, polyOrder, true)
+  ),
+  declStr : get_output_stream_string(declFh),
+  defStr : get_output_stream_string(defFh),
+  close(declFh),
+  close(defFh),
+  writeSurfTabHeaderFrame(fh,
+    ["Generated projection (NODAL->MODAL) tables for the from-flux",
+     "vlasov_(boundary_)(ho_)surf* consumer kernels (see",
+     "surf-eval-tables.mac). Declares extern C-linkage tables by default;",
+     "define GKYL_DEFINE_VLASOV_TABLES in one storage TU to emit single",
+     "definitions, or GKYL_STATIC_VLASOV_TABLES for TU-local copies",
+     "(e.g. standalone -rdc=false CUDA units)."],
+    "gkyl_vlasov_surf_nod2mod_meta.h", declStr, defStr)
 )$
