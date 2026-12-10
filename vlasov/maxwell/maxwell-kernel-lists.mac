@@ -17,7 +17,9 @@
 
 /* Configuration spaces [basis, c, p] of the Maxwell field kernels: Serendipity
    1x-3x at p = 1-3 and tensor 2x-3x at p = 2-3 (tensor p = 1 and tensor 1x are
-   the Serendipity bases); p = 3 only up to 2x. */
+   the Serendipity bases); p = 3 only up to 2x. The GR Maxwell field
+   kernels (vlasov/dg_gr_maxwell/dg-gr-maxwell-kernel-lists.mac) take the same
+   list. */
 maxwellConfSpaces() := block([out, c, p],
   out : [],
   for c : 1 thru 3 do for p : 1 thru (if c = 3 then 2 else 3) do out : endcons(["ser", c, p], out),
@@ -25,9 +27,9 @@ maxwellConfSpaces() := block([out, c, p],
   out
 )$
 
-/* Configuration spaces [basis, c, p] of the derived EM variables (b, bb, ExB,
-   div(b) and the slope limiter): Serendipity p = 1 (and p = 2, 3 in 1x), tensor
-   p = 2 from 2x up to tensorMaxC. */
+/* Configuration spaces [basis, c, p] of the derived EM variables (b, bb, ExB and
+   div(b)): Serendipity p = 1 (and p = 2, 3 in 1x), tensor p = 2 from 2x up to
+   tensorMaxC. */
 emConfSpaces(tensorMaxC) := block([out, c, p],
   out : [],
   for c : 1 thru 3 do for p : 1 thru (if c = 1 then 3 else 1) do out : endcons(["ser", c, p], out),
@@ -88,15 +90,14 @@ emDivBKernels() := block([out, cs, b, c, p, dir, clab],
   out
 )$
 
-/* Slope limiter of the EM variables, per direction (tensor 2x only). */
-emVarsLimiterKernels() := block([out, cs, b, c, p, dir, clab],
+/* Slope limiter of the EM variables, per direction: Serendipity p = 1 in 1x to 3x (the
+   serendipity and tensor bases coincide). */
+emVarsLimiterKernels() := block([out, c, dir, clab],
   out : [],
   clab : ["x", "y", "z"],
-  for cs in emConfSpaces(2) do (
-    [b, c, p] : cs,
+  for c : 1 thru 3 do
     for dir : 1 thru c do
-      out : endcons(["vars_limiter", maxwellName("em_vars_limiter", clab[dir], c, b, p), dir, c, b, p], out)
-  ),
+      out : endcons(["vars_limiter", maxwellName("em_vars_limiter", clab[dir], c, "ser", 1), dir, c, "ser", 1], out),
   out
 )$
 

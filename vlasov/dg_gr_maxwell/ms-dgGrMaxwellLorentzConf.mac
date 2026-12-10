@@ -1,5 +1,6 @@
 load("vlasov/dg_gr_maxwell/dgGrMaxwellLorentzConfFuncs.mac")$
 load(stringproc)$
+load("vlasov/dg_gr_maxwell/dg-gr-maxwell-kernel-lists.mac")$
 /* This script computes at nodal points the *modal* expansion
    of the configuration space terms used to compute the lorentz 
    force.
@@ -16,47 +17,18 @@ load(stringproc)$
    instead be used immedieatly in the E and B force terms for GR
 */
 
-/* ...... USER INPUTS........ */
-
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 2$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
-minVdim_Ser : 1$
-maxVdim_Ser : 3$
-
-/* Tensor product basis. */
-minPolyOrder_Tensor : 1$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 1$
-maxCdim_Tensor : 3$
-minVdim_Tensor : 1$
-maxVdim_Tensor : 3$
-
-/* ...... END OF USER INPUTS........ */
 
 cvars : [x, y, z]$
 
-bName        : ["ser","tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-minVdim      : [minVdim_Ser, minVdim_Tensor]$
-maxVdim      : [maxVdim_Ser, maxVdim_Tensor]$
 
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-    for v : max(c,minVdim[bInd]) thru maxVdim[bInd] do (
-      for polyOrder : minPolyOrder[bInd] thru maxPolyOrder[bInd] do (
-        disp(printf(false,sconcat("Creating Jfields/J  ",bName[bInd]," ~ax~avP~a"),c,v,polyOrder)),
-        fname : sconcat("~/max-out/dg_gr_maxwell_lorentz_conf_", c, "x_", v, "v_", bName[bInd], "_p", polyOrder, ".c"),
-        fh : openw(fname),
-        funcName : sconcat("dg_gr_maxwell_lorentz_conf_", c, "x", v, "v_", bName[bInd]),
-        confForceEBTerms(fh, funcName, c, v, bName[bInd], polyOrder),
-        close(fh)                   
-      )
-    )
+for cs in grVlasovConfSpaces() do block([basisFun, c, polyOrder, fname, funcName, fh],
+  [basisFun, c, polyOrder] : cs,
+  for v : c thru 3 do (
+    disp(printf(false,sconcat("Creating Jfields/J  ",basisFun," ~ax~avP~a"),c,v,polyOrder)),
+    fname : sconcat("~/max-out/dg_gr_maxwell_lorentz_conf_", c, "x_", v, "v_", basisFun, "_p", polyOrder, ".c"),
+    fh : openw(fname),
+    funcName : sconcat("dg_gr_maxwell_lorentz_conf_", c, "x", v, "v_", basisFun),
+    confForceEBTerms(fh, funcName, c, v, basisFun, polyOrder),
+    close(fh)
   )
-);
+)$

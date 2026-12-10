@@ -1,0 +1,17 @@
+load("vlasov/maxwell/maxwell-kernel-lists.mac")$
+/* The configuration spaces [basis, c, p] of the GR Maxwell kernels, one list per kernel group:
+     grMaxwellConfSpaces() -> the field kernels: ms-dgGrMaxwellDivideJconf.mac (divide_Jc,
+       rescale_Jc), ms-dgGrMaxwellGeom.mac (geom_source) and ms-dgGrMaxwellConfFluxSurf.mac
+       (pole_flux, alpha_quad);
+     grVlasovConfSpaces() -> the coupling to Vlasov species, with vdim from c to 3:
+       ms-dgGrMaxwellLorentzConf.mac (lorentz_conf) and ms-dgGrMaxwellCurrentDep.mac
+       (current_dep).
+   ms-dgGrMaxwell-header.mac declares exactly these kernels in gkyl_dg_gr_maxwell_kernels.h.
+   Tensor p = 1 and tensor 1x are the Serendipity bases: the kernel tables use the Serendipity
+   kernels there. */
+
+/* Field kernels: the configuration spaces of the Maxwell field kernels. */
+grMaxwellConfSpaces() := maxwellConfSpaces()$
+
+/* Coupling to Vlasov species: the Serendipity field configuration spaces at p = 1. */
+grVlasovConfSpaces() := sublist(maxwellConfSpaces(), lambda([cs], cs[1] = "ser" and cs[3] = 1))$

@@ -1,34 +1,9 @@
+load("vlasov/dg_gr_maxwell/dg-gr-maxwell-kernel-lists.mac")$
 /* Generate the header file for the dg_gr_maxwell equation kernels. */
 
-/* ...... USER INPUTS........ */
-
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 2$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
-minVdim_Ser : 1$
-maxVdim_Ser : 3$
-
-/* Tensor product basis. */
-minPolyOrder_Tensor : 1$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 1$
-maxCdim_Tensor : 3$
-minVdim_Tensor : 1$
-maxVdim_Tensor : 3$
-
-/* ...... END OF USER INPUTS........ */
 
 cvars : [x, y, z]$
 
-bName        : ["ser","tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
-minVdim      : [minVdim_Ser, minVdim_Tensor]$
-maxVdim      : [maxVdim_Ser, maxVdim_Tensor]$
 
 printPrototype(deco, ci, bStr, pi) := block([si],
 
@@ -81,17 +56,15 @@ printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "~%")$
 
 decorator : "GKYL_CU_DH "$
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-    for polyOrder : minPolyOrder[bInd] thru maxPolyOrder[bInd] do (
-      printPrototype(decorator, c, bName[bInd], polyOrder),
-      for v : max(c,minVdim[bInd]) thru maxVdim[bInd] do (
-        printLorentzConfPrototype(decorator, c, v, bName[bInd], polyOrder),
-        printCurrentDepPrototype(decorator, c, v, bName[bInd], polyOrder)
-      )
+for cs in grMaxwellConfSpaces() do block([basisFun, c, polyOrder],
+  [basisFun, c, polyOrder] : cs,
+  printPrototype(decorator, c, basisFun, polyOrder),
+  if member(cs, grVlasovConfSpaces()) then
+    for v : c thru 3 do (
+      printLorentzConfPrototype(decorator, c, v, basisFun, polyOrder),
+      printCurrentDepPrototype(decorator, c, v, basisFun, polyOrder)
     )
-  )
-);
+)$
 
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$

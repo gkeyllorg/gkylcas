@@ -4,18 +4,18 @@
      eulerVolKernels(iso)           -> ms-fluid-euler-vol.mac (Euler)
      eulerSurfKernels(iso)          -> ms-fluid-euler-surf.mac (Euler)
      eulerWallFluxKernels(iso)      -> ms-fluid-euler-wall-flux.mac (both)
-     fluidPressureKernels(iso)      -> ms-fluid-vars-pressure.mac (Euler)
      fluidSourceKernels(iso)        -> ms-fluid-vars-source.mac (Euler)
      fluidLimiterKernels(iso)       -> ms-fluid-vars-limiter.mac (Euler)
      fluidPositivityKernels(iso)    -> ms-fluid-vars-positivity.mac (Euler)
-     fluidUKernels()                -> ms-fluid-vars-u.mac
      fluidKEKernels()               -> ms-fluid-vars-ke.mac
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
      srEulerKernels(ultraRel)       -> ms-fluid-sr-euler.mac (both)
      grEulerKernels(ultraRel)       -> ms-fluid-gr-euler.mac (both)
    ms-fluid-iso-euler.mac generates the isothermal kernels of all but
-   eulerWallFluxKernels; the flow velocity, kinetic energy and integrated
-   variables do not read the energy and serve both systems. Each driver
+   eulerWallFluxKernels; the kinetic energy and integrated variables do not
+   read the energy and serve both systems. The flow velocity and the pressure
+   are computed at the interior Gauss-Legendre nodes by gkyl_dg_calc_fluid_vars,
+   from the node values of the conf_nodal kernels. Each driver
    generates exactly its lists, and ms-fluid-euler-header.mac declares exactly
    them (gkyl_euler_kernels.h and gkyl_iso_euler_kernels.h), so the headers and
    the kernels cannot drift apart. ms-fluid-sr-euler.mac generates the special
@@ -31,9 +31,8 @@
    surface or limiter kernel (0 for none). The last entry of a special or
    general relativistic Euler record is ultraRel. */
 
-/* Configuration spaces [basis, c, p]: Serendipity p = 1 to 3 in 1x and p = 1
-   in 2x and 3x, tensor p = 2 in 2x. */
-fluidConfSpaces() := [["ser", 1, 1], ["ser", 1, 2], ["ser", 1, 3], ["ser", 2, 1], ["ser", 3, 1], ["tensor", 2, 2]]$
+/* Configuration spaces [basis, c, p]: Serendipity p = 1 in 1x to 3x. */
+fluidConfSpaces() := [["ser", 1, 1], ["ser", 2, 1], ["ser", 3, 1]]$
 
 /* Name heads: [iso_]euler_<x> and fluid_vars_[iso_]<x>. */
 eulerHead(x, iso) := sconcat(if iso then "iso_" else "", "euler_", x)$
@@ -73,14 +72,10 @@ eulerSurfKernels(iso) := fluidDirKernels([["flux_surf", eulerHead("flux_surf", i
                                           ["surf", eulerHead("surf", iso)]], iso)$
 /* Absorbing wall: the flux of a wall face, in the layout of the interface flux. */
 eulerWallFluxKernels(iso) := fluidDirKernels([["wall_flux", eulerHead("wall_flux", iso)]], iso)$
-fluidPressureKernels(iso) := fluidCellKernels([["pressure", fluidVarsHead("pressure", iso)]], iso)$
 fluidSourceKernels(iso) := fluidCellKernels([["source", fluidVarsHead("source", iso)],
                                              ["em_source", fluidVarsHead("em_source", iso)]], iso)$
 fluidLimiterKernels(iso) := fluidDirKernels([["limiter", fluidVarsHead("limiter", iso)]], iso)$
-/* Vertex positivity limiter: Serendipity p = 1 only. */
-fluidPositivityKernels(iso) := sublist(fluidCellKernels([["positivity", fluidVarsHead("positivity", iso)]], iso),
-                                       lambda([k], k[5] = "ser" and k[6] = 1))$
-fluidUKernels() := fluidCellKernels([["u_set", "fluid_vars_u_set"], ["u_copy", "fluid_vars_u_copy"]], false)$
+fluidPositivityKernels(iso) := fluidCellKernels([["positivity", fluidVarsHead("positivity", iso)]], iso)$
 fluidKEKernels() := fluidCellKernels([["ke", "fluid_vars_ke"]], false)$
 fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$
 

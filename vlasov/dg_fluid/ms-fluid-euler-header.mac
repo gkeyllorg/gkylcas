@@ -18,10 +18,6 @@ fluidSignatures(iso) := [
     "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
   ["wall_flux", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
     "const int edge", "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
-  ["pressure", ["void", ["double param", "const double *fluid", "const double *u", "double* GKYL_RESTRICT p",
-    "double* GKYL_RESTRICT p_surf"]]],
-  ["u_set", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *fluid"]]],
-  ["u_copy", ["void", ["int count", "struct gkyl_nmat *x", "double* GKYL_RESTRICT u", "double* GKYL_RESTRICT u_surf"]]],
   ["ke", ["void", ["const double *fluid", "const double *u", "double* GKYL_RESTRICT ke"]]],
   ["integrated", ["void", ["const double *fluid", "const double* u_i", "const double* p_ij",
     "double* GKYL_RESTRICT int_fluid_vars"]]],
@@ -40,7 +36,6 @@ fh : openw("~/max-out/gkyl_euler_kernels.h")$
 
 printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
-printf(fh, "#include <gkyl_mat.h> ~%")$
 printf(fh, "#include <gkyl_wave_geom.h> ~%")$
 printf(fh, "#include <gkyl_wv_eqn.h> ~%")$
 printf(fh, "#include <gkyl_wv_euler_priv.h> ~%")$
@@ -83,8 +78,6 @@ for kl in [["Volume terms (dg_fluid/ms-fluid-euler-vol.mac).", eulerVolKernels(f
            ["Surface terms: interface flux and surface increments (dg_fluid/ms-fluid-euler-surf.mac).", eulerSurfKernels(false)],
            ["Absorbing wall: flux of a wall face (dg_fluid/ms-fluid-euler-wall-flux.mac).",
             eulerWallFluxKernels(false)],
-           ["Pressure (dg_fluid/ms-fluid-vars-pressure.mac).", fluidPressureKernels(false)],
-           ["Flow velocity, also of isothermal Euler (dg_fluid/ms-fluid-vars-u.mac).", fluidUKernels()],
            ["Kinetic energy, also of isothermal Euler (dg_fluid/ms-fluid-vars-ke.mac).", fluidKEKernels()],
            ["Integrated variables, also of isothermal Euler (dg_fluid/ms-fluid-vars-int.mac).", fluidIntegratedKernels()],
            ["Explicit sources (dg_fluid/ms-fluid-vars-source.mac).", fluidSourceKernels(false)],
@@ -166,7 +159,6 @@ for kl in [["Volume terms (dg_fluid/ms-fluid-iso-euler.mac).", eulerVolKernels(t
            ["Surface terms: interface flux and surface increments (dg_fluid/ms-fluid-iso-euler.mac).", eulerSurfKernels(true)],
            ["Absorbing wall: flux of a wall face (dg_fluid/ms-fluid-euler-wall-flux.mac).",
             eulerWallFluxKernels(true)],
-           ["Pressure (dg_fluid/ms-fluid-iso-euler.mac).", fluidPressureKernels(true)],
            ["Explicit sources (dg_fluid/ms-fluid-iso-euler.mac).", fluidSourceKernels(true)],
            ["Slope limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidLimiterKernels(true)],
            ["Vertex positivity limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidPositivityKernels(true)]] do

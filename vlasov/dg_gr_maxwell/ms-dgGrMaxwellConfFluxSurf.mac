@@ -1,63 +1,38 @@
 load("vlasov/dg_gr_maxwell/dgGrMaxwellConfFluxSurfFuncs.mac")$
 load(stringproc)$
+load("vlasov/dg_gr_maxwell/dg-gr-maxwell-kernel-lists.mac")$
 /* This script generates the kernels of the flux through a theta pole: the coordinate fluxes
    and the largest speed at the surface quadrature points (dg_gr_maxwell_alpha_quad), and the
    Lax-Friedrichs flux at those points with its expansion on the surface basis
    (gr_maxwell_pole_flux). */
 
-/* ...... USER INPUTS........ */
 
-/* Serendipity basis. */
-minPolyOrder_Ser : 1$
-maxPolyOrder_Ser : 2$
-minCdim_Ser : 1$
-maxCdim_Ser : 3$
-
-/* Tensor product basis. */
-minPolyOrder_Tensor : 1$
-maxPolyOrder_Tensor : 2$
-minCdim_Tensor : 1$
-maxCdim_Tensor : 3$
-
-/* ...... END OF USER INPUTS........ */
-
-bName        : ["ser","tensor"]$
-minPolyOrder : [minPolyOrder_Ser, minPolyOrder_Tensor]$
-maxPolyOrder : [maxPolyOrder_Ser, maxPolyOrder_Tensor]$
-minCdim      : [minCdim_Ser, minCdim_Tensor]$
-maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
 
 clabels : ["x","y","z"]$
 
 /* Flux through a theta pole. */
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-    for polyOrder : minPolyOrder[bInd] thru maxPolyOrder[bInd] do (
-      disp(printf(false,sconcat("Creating theta-pole flux ",bName[bInd]," ~ax_p~a"),c, polyOrder)),
-      for dir : 1 thru c do (
-        fname : sconcat("~/max-out/","gr_maxwell_pole_flux_", clabels[dir], "_", c, "x_", bName[bInd], "_p", polyOrder, ".c"),
-        fh : openw(fname),
-        funcName : sconcat("gr_maxwell_pole_flux_",clabels[dir],"_", c, "x_", bName[bInd], "_p", polyOrder),
-        calcGrMaxwellPoleFlux(dir, fh, funcName, c, bName[bInd], polyOrder),
-        close(fh)
-      )
-    )
+for cs in grMaxwellConfSpaces() do block([basisFun, c, polyOrder, fname, funcName, fh],
+  [basisFun, c, polyOrder] : cs,
+  disp(printf(false,sconcat("Creating theta-pole flux ",basisFun," ~ax_p~a"),c, polyOrder)),
+  for dir : 1 thru c do (
+    fname : sconcat("~/max-out/","gr_maxwell_pole_flux_", clabels[dir], "_", c, "x_", basisFun, "_p", polyOrder, ".c"),
+    fh : openw(fname),
+    funcName : sconcat("gr_maxwell_pole_flux_",clabels[dir],"_", c, "x_", basisFun, "_p", polyOrder),
+    calcGrMaxwellPoleFlux(dir, fh, funcName, c, basisFun, polyOrder),
+    close(fh)
   )
-),
+)$
 
 
 /* Create the alpha_quad kernels */
-for bInd : 1 thru length(bName) do (
-  for c : minCdim[bInd] thru maxCdim[bInd] do (
-    for polyOrder : minPolyOrder[bInd] thru maxPolyOrder[bInd] do (
-      disp(printf(false,sconcat("Creating configuration alpha_quad ",bName[bInd]," ~ax_p~a"),c,polyOrder)),
-      for dir : 1 thru c do (
-        fname : sconcat("~/max-out/dg_gr_maxwell_","alpha_quad_", clabels[dir], "_", c, "x_", bName[bInd], "_p", polyOrder, ".c"),
-        fh : openw(fname),
-        funcName : sconcat("dg_gr_maxwell_","alpha_quad_",clabels[dir],"_", c, "x_", bName[bInd], "_p", polyOrder),
-        calcConfSurfFlux(dir, fh, funcName, c, bName[bInd], polyOrder), 
-        close(fh)
-      )
-    )
+for cs in grMaxwellConfSpaces() do block([basisFun, c, polyOrder, fname, funcName, fh],
+  [basisFun, c, polyOrder] : cs,
+  disp(printf(false,sconcat("Creating configuration alpha_quad ",basisFun," ~ax_p~a"),c,polyOrder)),
+  for dir : 1 thru c do (
+    fname : sconcat("~/max-out/dg_gr_maxwell_","alpha_quad_", clabels[dir], "_", c, "x_", basisFun, "_p", polyOrder, ".c"),
+    fh : openw(fname),
+    funcName : sconcat("dg_gr_maxwell_","alpha_quad_",clabels[dir],"_", c, "x_", basisFun, "_p", polyOrder),
+    calcConfSurfFlux(dir, fh, funcName, c, basisFun, polyOrder),
+    close(fh)
   )
 )$
