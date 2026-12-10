@@ -3,24 +3,26 @@
    layout of the DG fluid surface terms (vlasov/dg_fluid/fluid-euler-surf.mac):
 
    - maxwell_flux_surf: the numerical flux of one interface as an expansion on the surface basis.
-     The traces of the fields of the two cells on the interface are expanded on the surface basis,
-     and each mode is rotated to the frame of the interface and split into waves by the Roe solver
-     of the wave equation object (gkyl_wv_maxwell); the flux is
-       Fhat = (F(q_l) + F(q_r))/2 - tau (apdq - amdq)/2,
-     with amdq and apdq the left- and right-going fluctuations: tau = 0 is the central flux and
-     tau = 1 the upwind (Roe) flux, which for Maxwell's equations is the exact Riemann solution.
-     The rotation, the waves, the fluctuations and the flux are linear in the state with
-     coefficients constant on the interface, so solving the Riemann problem of each mode gives the
-     expansion of the flux of the traces exactly (the traces of the Serendipity and Tensor bases
-     lie in the span of the surface basis). The evolved fields carry the position-map Jacobian J;
-     each side is divided by its own Jacobian along the direction of the face, which leaves the
-     transverse Jacobians, continuous across the face. The updater that loops over the faces
-     (gkyl_dg_maxwell_conf_flux_surf) calls it once per interface and stores the result, and
-     calls it with the exterior state of a flux boundary condition on a boundary face.
+     The traces of the fields of the two cells, divided by the position-map Jacobian of their cell
+     along the direction of the face, are evaluated at the surface Gauss-Legendre nodes. At each
+     node the Riemann solver of gkyl_maxwell_frame_face_flux (the Roe or the Lax flux, with tau
+     the fraction of the Roe dissipation) gives the flux in the frame of the face at the node
+     (struct gkyl_maxwell_frame_face, which the updater prepares from the frames of
+     gkyl_dg_metric_records), and quadrature gives its expansion on the surface basis. The faces
+     hold the geometry: the spacetime and the chart (GR Maxwell, or Maxwell's equations in
+     curvilinear coordinates) or Cartesian coordinates of flat space, where all nodes share one
+     face (face_stride 0). The evolved fields carry the position-map
+     Jacobian; the Jacobians transverse to the face are continuous across it. The kernel returns
+     the CFL rate of the face, (2p+1) smax max(1/J_l, 1/J_r)/dx, with smax the largest wave speed
+     of the nodes. The updater that loops over the faces (gkyl_dg_maxwell_conf_flux_surf) calls it
+     once per interface and stores the result, and calls it with the exterior state of a flux
+     boundary condition on a boundary face.
    - maxwell_surf: the surface increments of a cell from the stored fluxes of its lower and its
      upper face. */
 
 load("core/modal-basis.mac");
+load("core/nodal_operations/nodal_functions.mac");
+load("core/nodal_operations/quadrature_functions.mac");
 load("util_maxima/out-scripts.mac");
 load(stringproc)$
 fpprec : 24$
@@ -32,7 +34,8 @@ emLhs : [outEx, outEy, outEz, outBx, outBy, outBz, outPhi, outPsi]$
 
 /* Numerical flux of the interface between the cells l and r along direction dir. */
 calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
-  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,s,k,m,jacOff,trace_e,trace_c],
+  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,surfNodes,numNodes,basisNodal,s,k,i,m,jacOff,
+   trace_e,trace_n,flux_e,flux_c],
 
   kill(varsC, bC),
 
@@ -45,32 +48,43 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   /* cv = variable in direction of surface update. */
   cv : varsC[dir],
 
-  /* Surface variables to integrate over and surface basis. */
+  /* Surface variables, surface basis, and the (p+1)^(cdim-1) surface Gauss-Legendre nodes with
+     their nodal (Lagrange) basis. */
   surfVars : delete(cv,varsC),
-  if cdim = 1 then bSurf : [1] else bSurf : basisFromVars(basisFun,surfVars,polyOrder),
+  if cdim = 1 then (
+    bSurf : [1],
+    surfNodes : [[]],
+    basisNodal : [1]
+  ) else (
+    bSurf : basisFromVars(basisFun,surfVars,polyOrder),
+    surfNodes : gaussOrd(polyOrder+1, cdim-1),
+    basisNodal : getVarsNodalBasisWithNodes("Tensor", cdim-1, polyOrder, surfVars, surfNodes)
+  ),
   NSurf : length(bSurf),
+  numNodes : length(surfNodes),
   /* Offset of the Jacobian of direction dir in the position-map Jacobian of a cell. */
   jacOff : (polyOrder+1)*(dir-1),
 
-  printf(fh, "GKYL_CU_DH void ~a~a_~ax_~a_p~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom,
-    double tau, const double *jacob_pos_l, const double *jacob_pos_r, const double *em_l, const double *em_r,
-    double* GKYL_RESTRICT flux) ~%{ ~%", funcNm, cvars[dir], cdim, basisFun, polyOrder),
-  printf(fh, "  // wv_eqn:       Wave equation of Maxwell's equations: the waves of the interface.~%"),
-  printf(fh, "  // geom:         Geometry of the interface (the lower face of the right cell).~%"),
-  printf(fh, "  // tau:          Fraction of the upwind penalty (0: central flux, 1: upwind flux).~%"),
+  printf(fh, "GKYL_CU_DH double ~a~a_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *dx,
+    const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_maxwell_frame_face *face,
+    int face_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux) ~%{ ~%",
+    funcNm, cvars[dir], cdim, basisFun, polyOrder),
+  printf(fh, "  // meq:           Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of~%"),
+  printf(fh, "  //                light c and correction speeds chi, gamma (in units of c).~%"),
+  printf(fh, "  // dx[NDIM]:      Cell spacing.~%"),
   printf(fh, "  // jacob_pos_l/r: Position-map Jacobian of the cells left/right of the interface.~%"),
-  printf(fh, "  // em_l/r:       [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian, in the cells left/right~%"),
-  printf(fh, "  //               of the interface.~%"),
-  printf(fh, "  // flux:         Output surface expansion of the numerical flux, along the coordinate~%"),
-  printf(fh, "  //               direction (8 components, ~a modes each).~%", NSurf),
+  printf(fh, "  // face:          Prepared faces of the interface: node i (of ~a surface Gauss-Legendre nodes)~%", numNodes),
+  printf(fh, "  //                takes face[i*face_stride].~%"),
+  printf(fh, "  // face_stride:   1 for a face per node, 0 for one face of all nodes.~%"),
+  printf(fh, "  // em_l/r:        [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian, in the cells left/right~%"),
+  printf(fh, "  //                of the interface.~%"),
+  printf(fh, "  // flux:          Output surface expansion of the numerical flux, along the coordinate~%"),
+  printf(fh, "  //                direction (8 components, ~a modes each).~%", NSurf),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
   printf(fh, "~%"),
 
-  printf(fh, "  const struct wv_maxwell *maxwell = container_of(wv_eqn, struct wv_maxwell, eqn); ~%"),
-  printf(fh, "  const double c = maxwell->c, e_fact = maxwell->e_fact, b_fact = maxwell->b_fact; ~%"),
   printf(fh, "  const double rjac_l = 1.0/jacob_pos_l[~a]; ~%", jacOff),
   printf(fh, "  const double rjac_r = 1.0/jacob_pos_r[~a]; ~%", jacOff),
-  printf(fh, "  const double lenr = geom->lenr[~a]; ~%", dir-1),
-  printf(fh, "  const double *tau1 = geom->tau1[~a], *tau2 = geom->tau2[~a], *norm = geom->norm[~a]; ~%", dir-1, dir-1, dir-1),
   printf(fh, "~%"),
   for s in ["l", "r"] do (
     for k : 1 thru 8 do (
@@ -79,50 +93,48 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
     printf(fh, "~%")
   ),
 
-  /* Surface expansions of the traces of the two cells on the interface, without the Jacobian of
-     direction dir: q_l (left cell, its upper edge) and q_r (right cell, its lower edge); one row
-     per mode. */
-  printf(fh, "  double q_l[~a][8]; ~%", NSurf),
-  printf(fh, "  double q_r[~a][8]; ~%", NSurf),
+  /* Traces of the two cells at the nodes, without the Jacobian of direction dir: q_l (left cell,
+     its upper edge) and q_r (right cell, its lower edge); 8 components per node. */
+  printf(fh, "  double q_l[~a]; ~%", 8*numNodes),
+  printf(fh, "  double q_r[~a]; ~%", 8*numNodes),
   for s in [["l", 1], ["r", -1]] do (
     for k : 1 thru 8 do (
       trace_e : subst(cv=s[2], doExpand1(eval_string(sconcat(emFlds[k], "_", s[1])), bC)),
-      trace_c : calcInnerProdList(surfVars, 1, bSurf, trace_e),
-      for m : 1 thru NSurf do (
-        printf(fh, "  q_~a[~a][~a] = rjac_~a*(~a); ~%", s[1], m-1, k-1, s[1], float(expand(trace_c[m])))
+      trace_n : if cdim = 1 then [trace_e] else evAtNodes(trace_e, surfNodes, surfVars),
+      for i : 1 thru numNodes do (
+        printf(fh, "  q_~a[~a] = rjac_~a*(~a); ~%", s[1], 8*(i-1)+k-1, s[1], float(expand(trace_n[i])))
       )
     ),
     printf(fh, "~%")
   ),
 
-  /* Riemann problem of each mode in the frame of the interface: the waves and speeds of the Roe
-     solver and the fluctuations (the speeds scaled by the face length ratio), and the flux (the
-     physical flux scaled by the face length ratio), rotated back to the global frame. One call
-     site per function lets the compiler inline the solver. */
-  printf(fh, "  for (int m = 0; m < ~a; ++m) { ~%", NSurf),
-  printf(fh, "    double q_l_local[8], q_r_local[8], delta[8], waves[48], speeds[6]; ~%"),
-  printf(fh, "    double amdq_local[8], apdq_local[8], flux_l_local[8], flux_r_local[8]; ~%"),
-  printf(fh, "    double fhat_local[8], fhat[8]; ~%"),
-  printf(fh, "    rot_to_local(wv_eqn, tau1, tau2, norm, q_l[m], q_l_local); ~%"),
-  printf(fh, "    rot_to_local(wv_eqn, tau1, tau2, norm, q_r[m], q_r_local); ~%"),
-  printf(fh, "    for (int i = 0; i < 8; ++i) { ~%"),
-  printf(fh, "      delta[i] = q_r_local[i] - q_l_local[i]; ~%"),
-  printf(fh, "    } ~%"),
-  printf(fh, "    wave_roe(wv_eqn, delta, q_l_local, q_r_local, waves, speeds); ~%"),
-  printf(fh, "    for (int i = 0; i < 6; ++i) { ~%"),
-  printf(fh, "      speeds[i] *= lenr; ~%"),
-  printf(fh, "    } ~%"),
-  printf(fh, "    qfluct_roe(wv_eqn, q_l_local, q_r_local, waves, speeds, amdq_local, apdq_local); ~%"),
-  printf(fh, "    gkyl_maxwell_flux(c, e_fact, b_fact, q_l_local, flux_l_local); ~%"),
-  printf(fh, "    gkyl_maxwell_flux(c, e_fact, b_fact, q_r_local, flux_r_local); ~%"),
-  printf(fh, "    for (int i = 0; i < 8; ++i) { ~%"),
-  printf(fh, "      fhat_local[i] = 0.5*lenr*(flux_l_local[i] + flux_r_local[i]) - 0.5*tau*(apdq_local[i] - amdq_local[i]); ~%"),
-  printf(fh, "    } ~%"),
-  printf(fh, "    rot_to_global(wv_eqn, tau1, tau2, norm, fhat_local, fhat); ~%"),
+  /* Flux at each node in the frame of the node, along the coordinate direction. */
+  printf(fh, "  double flux_n[~a]; ~%", 8*numNodes),
+  printf(fh, "  double smax = 0.0; ~%"),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
+  printf(fh, "    double fhat[8]; ~%"),
+  printf(fh, "    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, &face[i*face_stride], ~%"),
+  printf(fh, "      &q_l[8*i], &q_r[8*i], fhat); ~%"),
+  printf(fh, "    smax = fmax(smax, s); ~%"),
   printf(fh, "    for (int k = 0; k < 8; ++k) { ~%"),
-  printf(fh, "      flux[k*~a + m] = fhat[k]; ~%", NSurf),
+  printf(fh, "      flux_n[k*~a + i] = fhat[k]; ~%", numNodes),
   printf(fh, "    } ~%"),
   printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Expansion of the flux on the surface basis: the projection of its nodal interpolant, which
+     the Gauss-Legendre quadrature of the nodes integrates exactly. */
+  for k : 1 thru 8 do (
+    flux_e : sum(flux_n[(k-1)*numNodes+i-1]*basisNodal[i], i, 1, numNodes),
+    flux_c : if cdim = 1 then [flux_e] else calcInnerProdList(surfVars, 1, bSurf, flux_e),
+    for m : 1 thru NSurf do (
+      printf(fh, "  flux[~a] = ~a; ~%", (k-1)*NSurf+m-1, float(expand(flux_c[m])))
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  printf(fh, "  return ~a*fmax(rjac_l, rjac_r)*smax/dx[~a]; ~%", float(2*polyOrder+1), dir-1),
   printf(fh, "} ~%")
 );
 
@@ -174,7 +186,7 @@ calcMaxwellUpdateInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
     flush_output(fh)
   ),
 
-  printf(fh, "  return 0.;~%"),  /* The CFL frequency is that of the volume kernel. */
+  printf(fh, "  return 0.;~%"),  /* The CFL rate is that of the face kernels. */
   printf(fh, "~%"),
   printf(fh, "} ~%")
 );

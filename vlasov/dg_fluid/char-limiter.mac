@@ -33,6 +33,13 @@
        local vector vc;
      "recomp": lambda([am]): the local components (C expressions) of the eigenvectors times the
        amplitudes am.
+   Optional keys, for an equation argument other than the wave equation object:
+     "eqnDecl": the declaration of the equation argument (default the struct gkyl_wv_eqn wv_eqn);
+     "eqnDoc": its comment;
+     "rotCall": lambda([vin, vout]): the C statement that writes the local components of the
+       vector vin to vout (default the call of "rot" with wv_eqn and the triple);
+     "recompLines": lambda([am, out]): C lines that declare the array out[numEq] of the local
+       components of the eigenvectors times the amplitudes am (default the components of "recomp").
    Optional keys, for a frame other than the triple of the face in flat space:
      "geomDecl": the declaration of the geometry argument (default the struct gkyl_wave_cell_geom
        geom of the cell);
@@ -46,8 +53,9 @@
 charLimHiFac : 2.0$
 
 calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
-  [varsC, bC, NC, flds, numEq, arr, rot, vecs, numAmp, setupLines, ampLines, recomp, geomDecl,
-   geomDoc, frameLines, back, hiIdx, pureIdx, mixIdx, rotBack, line, s, k, m],
+  [varsC, bC, NC, flds, numEq, arr, rot, vecs, numAmp, setupLines, ampLines, recomp, eqnDecl,
+   eqnDoc, rotCall, recompLines, geomDecl, geomDoc, frameLines, back, hiIdx, pureIdx, mixIdx,
+   rotBack, line, s, k, m],
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
@@ -62,6 +70,13 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   setupLines : assoc("setup", sys),
   ampLines : assoc("amp", sys),
   recomp : assoc("recomp", sys),
+  eqnDecl : assoc("eqnDecl", sys, "const struct gkyl_wv_eqn *wv_eqn"),
+  eqnDoc : assoc("eqnDoc", sys,
+    "wv_eqn:                 Wave equation for computing waves for limiting characteristics."),
+  rotCall : assoc("rotCall", sys, buildq([rot], lambda([vin, vout],
+    sconcat(rot, "(wv_eqn, tau1, tau2, norm, ", vin, ", ", vout, "); ")))),
+  recompLines : assoc("recompLines", sys, buildq([recomp, numEq], lambda([am, out],
+    [sconcat("const double ", out, "[", numEq, "] = {", simplode(recomp(am), ", "), "}; ")]))),
   geomDecl : assoc("geomDecl", sys, "const struct gkyl_wave_cell_geom *geom"),
   geomDoc : assoc("geomDoc", sys,
     "geom:                   Geometry on the left (*only works with Cartesian components*)."),
@@ -90,11 +105,11 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
 
   printf(fh, "#include <float.h> ~%"),
   for line in assoc("include", sys) do printf(fh, "#include <~a> ~%", line),
-  printf(fh, "GKYL_CU_DH void ~a(double limiter_fac, const struct gkyl_wv_eqn *wv_eqn, ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(double limiter_fac, ~a, ~%", funcNm, eqnDecl),
   printf(fh, "  ~a, ~%", geomDecl),
   printf(fh, "  double *~a_l, double *~a_c, double *~a_r)~%{ ~%", arr, arr, arr),
   printf(fh, "  // limiter_fac:            Factor for relationship between cell slopes and cell average differences (by default: 1/sqrt(3)).~%"),
-  printf(fh, "  // wv_eqn:                 Wave equation for computing waves for limiting characteristics.~%"),
+  printf(fh, "  // ~a~%", eqnDoc),
   printf(fh, "  // ~a~%", geomDoc),
   printf(fh, "  // ~a~%", assoc("doc", sys)),
   printf(fh, "~%"),
@@ -117,7 +132,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   for s in ["l", "c", "r"] do
     printf(fh, "  double q_~a_local[~a] = {0.0}; ~%", s, numEq),
   for s in ["l", "c", "r"] do
-    printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, q_avg_~a, q_~a_local); ~%", rot, s, s),
+    printf(fh, "  ~a~%", rotCall(sconcat("q_avg_", s), sconcat("q_", s, "_local"))),
   printf(fh, "~%"),
 
   /* Slopes: limiter_fac times the differences of the cell averages, and the slope of the cell. */
@@ -130,7 +145,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   for k : 1 thru numEq do
     printf(fh, "  delta_r[~a] = limiter_fac*(q_r_local[~a] - q_c_local[~a]); ~%", k-1, k-1, k-1),
   printf(fh, "  double delta_c_local[~a] = {0.0}; ~%", numEq),
-  printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, delta_c, delta_c_local); ~%", rot),
+  printf(fh, "  ~a~%", rotCall("delta_c", "delta_c_local")),
   printf(fh, "~%"),
 
   for line in setupLines() do printf(fh, "  ~a~%", line),
@@ -152,7 +167,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   printf(fh, "~%"),
 
   printf(fh, "  // The cell loses the eigenvectors times the removed amplitudes. ~%"),
-  printf(fh, "  const double dslope[~a] = {~a}; ~%", numEq, simplode(recomp("da"), ", ")),
+  for line in recompLines("da", "dslope") do printf(fh, "  ~a~%", line),
   for k : 1 thru numEq do
     printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[k], dir, rotBack("dslope", k-1)),
 
@@ -163,7 +178,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
       printf(fh, "  double hi~a[~a] = {~a}; ~%", m, numEq,
         simplode(makelist(sconcat(flds[k], "_c[", m, "]"), k, 1, numEq), ", ")),
       printf(fh, "  double hi~a_local[~a] = {0.0}; ~%", m, numEq),
-      printf(fh, "  ~a(wv_eqn, tau1, tau2, norm, hi~a, hi~a_local); ~%", rot, m, m),
+      printf(fh, "  ~a~%", rotCall(sconcat("hi", m), sconcat("hi", m, "_local"))),
       for line in ampLines(sconcat("beta", m), sconcat("hi", m, "_local")) do printf(fh, "  ~a~%", line)
     ),
     printf(fh, "~%"),
@@ -188,7 +203,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
       )
       else
         printf(fh, "  for (int i = 0; i < ~a; ++i) dbeta~a[i] = frac[i]*beta~a[i]; ~%", numAmp, m, m),
-      printf(fh, "  const double dhi~a[~a] = {~a}; ~%", m, numEq, simplode(recomp(sconcat("dbeta", m)), ", ")),
+      for line in recompLines(sconcat("dbeta", m), sconcat("dhi", m)) do printf(fh, "  ~a~%", line),
       for k : 1 thru numEq do
         printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[k], m, rotBack(sconcat("dhi", m), k-1))
     )

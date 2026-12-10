@@ -7,11 +7,11 @@ load("util_maxima/kernel-declarations.mac")$
 
 /* Return type and arguments of each kernel family. */
 maxwellSignatures : [
-  ["vol", ["double", ["const gkyl_maxwell_inp *meq", "const double *w", "const double *dx", "const double *jacob_pos",
-    "const double *q", "double* GKYL_RESTRICT out"]]],
-  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom", "double tau",
-    "const double *jacob_pos_l", "const double *jacob_pos_r", "const double *em_l", "const double *em_r",
-    "double* GKYL_RESTRICT flux"]]],
+  ["vol", ["void", ["const gkyl_maxwell_inp *meq", "const double *dx", "const double *jacob_pos",
+    "const struct gkyl_gr_node_metric *metric", "int metric_stride", "const double *q", "double* GKYL_RESTRICT out"]]],
+  ["flux_surf", ["double", ["const gkyl_maxwell_inp *meq", "const double *dx", "const double *jacob_pos_l",
+    "const double *jacob_pos_r", "const struct gkyl_maxwell_frame_face *face", "int face_stride", "const double *em_l",
+    "const double *em_r", "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dx", "const double *flux_l", "const double *flux_r",
     "double* GKYL_RESTRICT out"]]],
   ["calc_BB", ["void", ["const double *em", "double* GKYL_RESTRICT out"]]],
@@ -24,8 +24,8 @@ maxwellSignatures : [
     "double* GKYL_RESTRICT ExB", "double* GKYL_RESTRICT ExB_surf"]]],
   ["div_b", ["void", ["const double *dxv", "const double *bvar_surf_l", "const double *bvar_surf_c",
     "const double *bvar_surf_r", "const double *bvar_c", "double* GKYL_RESTRICT max_b", "double* GKYL_RESTRICT div_b"]]],
-  ["vars_limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn",
-    "const struct gkyl_wave_cell_geom *geom", "double *em_l", "double *em_c", "double *em_r"]]],
+  ["vars_limiter", ["void", ["double limiter_fac", "double c",
+    "const struct gkyl_gr_face_frame *frame", "double *em_l", "double *em_c", "double *em_r"]]],
   ["bvar_nodal", ["int", ["const double *em", "double* GKYL_RESTRICT b"]]]
 ]$
 
@@ -38,12 +38,10 @@ fh : openw("~/max-out/gkyl_maxwell_kernels.h")$
 printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
 printf(fh, "#include <gkyl_mat.h> ~%")$
-printf(fh, "#include <gkyl_wave_geom.h> ~%")$
-printf(fh, "#include <gkyl_wv_eqn.h> ~%")$
-printf(fh, "#include <gkyl_wv_maxwell_priv.h> ~%")$
+printf(fh, "#include <gkyl_maxwell_frame.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
-printf(fh, "typedef struct { double c, chi, gamma; } gkyl_maxwell_inp; ~%")$
+printf(fh, "typedef struct { enum gkyl_maxwell_frame_rp rp_type; double tau, c, chi, gamma; } gkyl_maxwell_inp; ~%")$
 printf(fh, "~%")$
 
 decorator : "GKYL_CU_DH "$

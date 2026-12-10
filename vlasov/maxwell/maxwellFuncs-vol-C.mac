@@ -1,95 +1,103 @@
+/* This script generates the kernels for the volume terms of Maxwell's equations (with the
+   correction potentials phi and psi of div E and div B), in any geometry:
+   maxwell_vol_<c>x_<basis>_p<p>(meq, dx, jacob_pos, metric, metric_stride, q, out).
+
+   The fields are evaluated at the (p+1)^cdim Gauss-Legendre nodes of the cell, where
+   gkyl_maxwell_node_flux gives the fluxes along the coordinate directions from the metric of the
+   node (struct gkyl_gr_node_metric of gkyl_dg_metric_records): the spacetime and the chart (GR
+   Maxwell, or Maxwell's equations in curvilinear coordinates) or Cartesian coordinates of flat
+   space, where all nodes share one metric (metric_stride 0). The volume term of each direction d
+   is the integral of the derivative of the test functions times the flux, by the Gauss-Legendre
+   quadrature of the nodes (the integral of the nodal interpolant of the flux), times
+   2/(dx_d J_d), with J_d the position-map Jacobian of direction d (the evolved fields carry the
+   position-map Jacobian). The quadrature is exact when the flux is a polynomial of degree p in each direction,
+   as in flat space in Cartesian coordinates. The kernels return no CFL rate: the face kernels
+   (maxwell-flux-surf.mac) give it. */
+
 load("core/modal-basis.mac");
+load("core/nodal_operations/nodal_functions.mac");
+load("core/nodal_operations/quadrature_functions.mac");
 load("util_maxima/out-scripts.mac");
 load(stringproc)$
 fpprec : 24$
 
-/* Define variables and fluxes */
-V : [Ex, Ey, Ez, Bx, By, Bz, phi, psi]$
-flux : [
- [c2chi*phi, c2*Bz, -c2*By, gamma*psi, -Ez, Ey, chi*Ex, c2gamma*Bx],
- [-c2*Bz, c2chi*phi, c2*Bx, Ez, gamma*psi, -Ex, chi*Ey, c2gamma*By],
- [c2*By, -c2*Bx, c2chi*phi, -Ey, Ex, gamma*psi, chi*Ez, c2gamma*Bz]
-]$
-
-dxInv : [dx0, dx1, dx2]$
-
-clabels : ["x","y","z"]$
-/* Per-direction inverse configuration-space Jacobian of the C^0 linear position
-   map. The Maxwell curl in direction d uses the physical derivative
-   (1/J_x,d) d/dxi; J_x,d is constant within a cell so this is an exact scalar
-   multiply. jacob_pos holds cdim blocks of (polyOrder+1) entries each, block d
-   replicating J_x,d; kernels read its first entry. Identity map -> J=1 (the
-   block entries are exactly 1), so the kernels reduce to the uniform-grid ones. */
-jacobConstInv_ci : [jacob_cx_inv, jacob_cy_inv, jacob_cz_inv]$
-
-lhs : [outEx, outEy, outEz, outBx, outBy, outBz, outPh, outPs]$
-
 calcMaxwellVolUpdater(fh, funcNm, cdim, basisFun, polyOrder) := block(
-  [bC,nbasis,Exl,Eyl,Ezl,Bxl,Byl,Bzl,phil,psil,fluxl,
-   volTerms,vt,varsC,basisC,basisConstant,d,m],
+  [varsC,bC,nbasis,volNodes,numNodes,basisNodal,clabels,flds,lhs,d,k,i,fld_n,volTerms],
 
+  kill(varsC, bC),
   [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
-
-  if polyOrder = 0 then bC : basisConstant,
   nbasis : length(bC),
-  
+
+  /* Volume Gauss-Legendre nodes and their nodal (Lagrange) basis. */
+  volNodes : gaussOrd(polyOrder+1, cdim),
+  numNodes : length(volNodes),
+  basisNodal : getVarsNodalBasisWithNodes("Tensor", cdim, polyOrder, varsC, volNodes),
+
+  clabels : ["x", "y", "z"],
+  flds : [ex, ey, ez, bx, by, bz, ph, ps],
+  lhs : [outEx, outEy, outEz, outBx, outBy, outBz, outPh, outPs],
+
   printf(fh, "#include <gkyl_maxwell_kernels.h> ~%"),
-
-  printf(fh, "GKYL_CU_DH double ~a_p~a(const gkyl_maxwell_inp *meq, const double *w, const double *dx, const double *jacob_pos, const double *q, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, polyOrder),
-  printf(fh, "  const double c2 = meq->c*meq->c, chi = meq->chi, gamma = meq->gamma; ~%"),
-  printf(fh, "  const double c2chi = c2*chi, c2gamma = c2*gamma; ~% ~%"),
-
-  printf(fh, "  const double *ex = &q[~a]; ~%", 0*nbasis),
-  printf(fh, "  const double *ey = &q[~a]; ~%", 1*nbasis),
-  printf(fh, "  const double *ez = &q[~a]; ~%", 2*nbasis),
-  printf(fh, "  const double *bx = &q[~a]; ~%", 3*nbasis),
-  printf(fh, "  const double *by = &q[~a]; ~%", 4*nbasis),
-  printf(fh, "  const double *bz = &q[~a]; ~%", 5*nbasis),
-  printf(fh, "  const double *ph = &q[~a]; ~%", 6*nbasis),
-  printf(fh, "  const double *ps = &q[~a]; ~% ~%", 7*nbasis),
-
-  printf(fh, "  double *outEx = &out[~a]; ~%", 0*nbasis),
-  printf(fh, "  double *outEy = &out[~a]; ~%", 1*nbasis),
-  printf(fh, "  double *outEz = &out[~a]; ~%", 2*nbasis),
-  printf(fh, "  double *outBx = &out[~a]; ~%", 3*nbasis),
-  printf(fh, "  double *outBy = &out[~a]; ~%", 4*nbasis),
-  printf(fh, "  double *outBz = &out[~a]; ~%", 5*nbasis),
-  printf(fh, "  double *outPh = &out[~a]; ~%", 6*nbasis),
-  printf(fh, "  double *outPs = &out[~a]; ~% ~%", 7*nbasis),
-
-  for d : 1 thru cdim do (
-    printf(fh, "  double dx~a = 2.0/dx[~a]; ~%", d-1, d-1),
-    printf(fh, "  const double *jacob_c~a = &jacob_pos[~a]; ~%", clabels[d], (polyOrder+1)*(d-1)),
-    printf(fh, "  const double jacob_c~a_inv = 1.0/jacob_c~a[0]; ~%", clabels[d], clabels[d])
-  ),
-
+  printf(fh, "GKYL_CU_DH void ~a_p~a(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos,
+    const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out) ~%{ ~%",
+    funcNm, polyOrder),
+  printf(fh, "  // meq:           Speed of light c and correction speeds chi, gamma (in units of c).~%"),
+  printf(fh, "  // dx[NDIM]:      Cell spacing.~%"),
+  printf(fh, "  // jacob_pos:     Position-map Jacobian of the cell.~%"),
+  printf(fh, "  // metric:        Metric at the nodes: node i (of ~a volume Gauss-Legendre nodes) takes~%", numNodes),
+  printf(fh, "  //                metric[i*metric_stride].~%"),
+  printf(fh, "  // metric_stride: 1 for a metric per node, 0 for one metric of all nodes.~%"),
+  printf(fh, "  // q:             [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian.~%"),
+  printf(fh, "  // out:           Incremented output.~%"),
   printf(fh, "~%"),
 
-  Exl : doExpand1(ex,bC),
-  Eyl : doExpand1(ey,bC),
-  Ezl : doExpand1(ez,bC),
-  Bxl : doExpand1(bx,bC),
-  Byl : doExpand1(by,bC),
-  Bzl : doExpand1(bz,bC),
-  phil : doExpand1(ph,bC),
-  psil : doExpand1(ps,bC),
-  
-  fluxl : subst([Ex=Exl, Ey=Eyl, Ez=Ezl, Bx=Bxl, By=Byl, Bz=Bzl, phi=phil, psi=psil], flux),
-  volTerms : sum(makelist(dxInv[d]*jacobConstInv_ci[d]*calcInnerProdList(varsC, 1, diff(bC,varsC[d]), fluxl[d][i]), i, 1, 8), d, 1, cdim),
-  for m : 1 thru 8 do (
-    vt : volTerms[m],
-    writeCIncrExprs1(lhs[m], vt),
-    printf(fh, "~%")
+  for k : 1 thru 8 do (
+    printf(fh, "  const double *~a = &q[~a]; ~%", flds[k], (k-1)*nbasis)
   ),
-  /* The fastest wave is the light wave or a correction wave (speeds c chi and c gamma, chi and
-     gamma the factors of the speed of light). The waves travel in physical space, so the CFL uses
-     the physical cell length dx_phys = J_x,d * dx: cflFreq += speed/(J_x,d * dx). */
-  printf(fh, "  const double max_speed = meq->c*fmax(1.0, fmax(chi, gamma)); ~%"),
-  printf(fh, "  double cflFreq = 0.0; ~%"),
+  printf(fh, "~%"),
+  for k : 1 thru 8 do (
+    printf(fh, "  double *~a = &out[~a]; ~%", lhs[k], (k-1)*nbasis)
+  ),
+  printf(fh, "~%"),
   for d : 1 thru cdim do (
-    printf(fh, "  cflFreq += max_speed/dx[~a]*jacob_c~a_inv; ~%", d-1, clabels[d])
+    printf(fh, "  const double rdx_~a = 2.0/(dx[~a]*jacob_pos[~a]); ~%", clabels[d], d-1, (polyOrder+1)*(d-1))
   ),
-  
-  printf(fh, "  return ~a*cflFreq; ~%", float(2*polyOrder+1)),
+  printf(fh, "~%"),
+
+  /* Fields at the nodes, 8 components per node. */
+  printf(fh, "  double q_n[~a]; ~%", 8*numNodes),
+  for k : 1 thru 8 do (
+    fld_n : evAtNodes(doExpand1(flds[k], bC), volNodes, varsC),
+    for i : 1 thru numNodes do (
+      printf(fh, "  q_n[~a] = ~a; ~%", 8*(i-1)+k-1, float(expand(fld_n[i])))
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  /* Fluxes at the nodes: direction d, component k of node i at flux_n[(8 d + k) numNodes + i]. */
+  printf(fh, "  double flux_n[~a]; ~%", 8*cdim*numNodes),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
+  printf(fh, "    double f[3][8]; ~%"),
+  printf(fh, "    gkyl_maxwell_node_flux(meq->c, meq->chi, meq->gamma, &metric[i*metric_stride], &q_n[8*i], f); ~%"),
+  printf(fh, "    for (int d = 0; d < ~a; ++d) { ~%", cdim),
+  printf(fh, "      for (int k = 0; k < 8; ++k) { ~%"),
+  printf(fh, "        flux_n[(8*d + k)*~a + i] = f[d][k]; ~%", numNodes),
+  printf(fh, "      } ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Volume terms: the derivatives of the test functions against the nodal interpolants of the
+     fluxes. */
+  for k : 1 thru 8 do (
+    volTerms : sum(
+      eval_string(sconcat("rdx_", clabels[d]))*calcInnerProdList(varsC, 1, diff(bC, varsC[d]),
+        sum(flux_n[(8*(d-1)+k-1)*numNodes+i-1]*basisNodal[i], i, 1, numNodes)),
+      d, 1, cdim),
+    writeCIncrExprsCollect1lhsc(lhs[k], volTerms),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
   printf(fh, "} ~%")
 )$

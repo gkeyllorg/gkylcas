@@ -6,39 +6,45 @@ load("util_maxima/out-scripts.mac")$
 load("vlasov/dg_fluid/char-limiter.mac")$
 fpprec : 24$
 
-/* The flux Jacobian of Maxwell's equations along the normal of a face (local frame [E_n, E_t1, E_t2,
-   B_n, B_t1, B_t2, phi, psi]) is constant and splits into four pairs with fixed eigenvectors, whatever
-   the speeds of the cleaning waves: (B_n, psi), (E_n, phi), (E_t1, B_t2) and (E_t2, B_t1). The eight
-   amplitudes are those of the Roe waves of the wave equation object wv_maxwell: [B_n - psi/c,
-   B_n + psi/c, E_n - c phi, E_n + c phi, E_t1 - c B_t2, E_t1 + c B_t2, E_t2 - c B_t1,
-   E_t2 + c B_t1]/2. */
+/* The flux of Maxwell's equations through a face, in an orthonormal frame with the unit normal of
+   the face first (gkyl_maxwell_frame.h), splits into four pairs with eigenvectors that depend on the
+   speed of light alone, whatever the speeds of the cleaning waves, the lapse and the normal shift:
+   (B_n, psi), (E_n, phi), (E_t1, B_t2) and (E_t2, B_t1). Their eight amplitudes are those of
+   gkyl_maxwell_frame_char_amp, and gkyl_maxwell_frame_char_recomp rebuilds the frame components.
+   The frame is the orthonormal frame of the cell center for the direction (struct
+   gkyl_gr_face_frame): in flat space the triple of the face, in a curved spacetime the frame of
+   the spatial metric, in which the state is sqrt(gamma) [D^i, B^i, phi, psi] with contravariant
+   D and B. The frame components of the vectors are their contractions with the reciprocal triple,
+   and the vectors are rebuilt with the triple. The transverse shift, which couples the normal and
+   tangential pairs, is left out of the decomposition. */
 maxwellLimiterSystem() := [
   "include" = ["gkyl_maxwell_kernels.h"],
   "arr" = "em",
-  "doc" = "em_l/c/r: [Ex, Ey, Ez, Bx, By, Bz, phi, psi], em input state vector in left/center/right cells.",
+  "doc" = "em_l/c/r: [Ex, Ey, Ez, Bx, By, Bz, phi, psi] (times sqrt(gamma), D and B contravariant, in a curved spacetime), em input state vector in left/center/right cells.",
   "flds" = ["ex", "ey", "ez", "bx", "by", "bz", "phi", "psi"],
-  "rot" = "rot_to_local",
+  "eqnDecl" = "double c",
+  "eqnDoc" = "c:                      Speed of light.",
+  "rotCall" = lambda([vin, vout],
+    sconcat("gkyl_maxwell_frame_rot_to_local_recip(conorm, cotau1, cotau2, ", vin, ", ", vout, "); ")),
   "vecs" = [0, 3],
   "numAmp" = 8,
   "setup" = lambda([], [
-    "// Eigenvectors of the flux Jacobian of Maxwell's equations (with the cleaning potentials) in",
-    "// the local frame: those of the Roe waves of wv_maxwell.",
-    "const double c = container_of(wv_eqn, struct wv_maxwell, eqn)->c; ",
-    "const double rc = 1.0/c; "]),
+    "// Eigenvectors of the flux of Maxwell's equations (with the cleaning potentials) in the",
+    "// frame: those of gkyl_maxwell_frame_char_amp."]),
   "amp" = lambda([tg, vc], [
-    sconcat("const double ", tg, "[8] = {0.5*(", vc, "[3] - rc*", vc, "[7]), 0.5*(", vc, "[3] + rc*", vc, "[7]), "),
-    sconcat("  0.5*(", vc, "[0] - c*", vc, "[6]), 0.5*(", vc, "[0] + c*", vc, "[6]), "),
-    sconcat("  0.5*(", vc, "[1] - c*", vc, "[5]), 0.5*(", vc, "[1] + c*", vc, "[5]), "),
-    sconcat("  0.5*(", vc, "[2] - c*", vc, "[4]), 0.5*(", vc, "[2] + c*", vc, "[4])}; ")]),
-  "recomp" = lambda([am], [
-    sconcat(am, "[2] + ", am, "[3]"),
-    sconcat(am, "[4] + ", am, "[5]"),
-    sconcat(am, "[6] + ", am, "[7]"),
-    sconcat(am, "[0] + ", am, "[1]"),
-    sconcat("(", am, "[7] - ", am, "[6])*rc"),
-    sconcat("(", am, "[5] - ", am, "[4])*rc"),
-    sconcat("(", am, "[3] - ", am, "[2])*rc"),
-    sconcat("(", am, "[1] - ", am, "[0])*c")])
+    sconcat("double ", tg, "[8]; "),
+    sconcat("gkyl_maxwell_frame_char_amp(c, ", vc, ", ", tg, "); ")]),
+  "recompLines" = lambda([am, out], [
+    sconcat("double ", out, "[8]; "),
+    sconcat("gkyl_maxwell_frame_char_recomp(c, ", am, ", ", out, "); ")]),
+  "geomDecl" = "const struct gkyl_gr_face_frame *frame",
+  "geomDoc" = "frame:                  Orthonormal frames at the cell center, one per direction.",
+  "frame" = lambda([d], [
+    sconcat("const double *norm = frame[", d-1, "].norm; "),
+    sconcat("const double *tau1 = frame[", d-1, "].tau1; "),
+    sconcat("const double *tau2 = frame[", d-1, "].tau2; "),
+    "double conorm[3], cotau1[3], cotau2[3]; ",
+    "gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2); "])
 ]$
 
 calcMaxwellLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder) :=
