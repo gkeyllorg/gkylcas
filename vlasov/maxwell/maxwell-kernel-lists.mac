@@ -28,18 +28,22 @@ maxwellConfSpaces() := block([out, c, p],
 /* Kernel name: <head><direction>_<c>x_<basis>_p<p>. */
 maxwellName(head, dirLabel, c, b, p) := sconcat(head, dirLabel, "_", c, "x_", b, "_p", p)$
 
-/* Volume terms of Maxwell's equations. */
+/* Volume terms of Maxwell's equations, those of a grid mapped by mapc2p, and the fields without
+   the Jacobian of the map of a state of a mapped grid. */
 maxwellVolKernels() := block([out, cs, b, c, p],
   out : [],
   for cs in maxwellConfSpaces() do (
     [b, c, p] : cs,
-    out : endcons(["vol", maxwellName("maxwell_vol", "", c, b, p), 0, c, b, p], out)
+    out : endcons(["vol", maxwellName("maxwell_vol", "", c, b, p), 0, c, b, p], out),
+    out : endcons(["mapped_vol", maxwellName("maxwell_mapped_vol", "", c, b, p), 0, c, b, p], out),
+    out : endcons(["divide_map_jac", maxwellName("maxwell_divide_map_jac", "", c, b, p), 0, c, b, p], out)
   ),
   out
 )$
 
-/* Surface terms of Maxwell's equations: the numerical flux of an interface, that of a boundary
-   face of a wall, and the surface increments of a cell from the stored fluxes of its two faces. */
+/* Surface terms of Maxwell's equations: the numerical flux of an interface, those of an interface
+   and of a boundary face of a wall of a grid mapped by mapc2p, and the surface increments of a
+   cell from the stored fluxes of its two faces. */
 maxwellSurfKernels() := block([out, cs, b, c, p, dir, clab],
   out : [],
   clab : ["x", "y", "z"],
@@ -47,7 +51,8 @@ maxwellSurfKernels() := block([out, cs, b, c, p, dir, clab],
     [b, c, p] : cs,
     for dir : 1 thru c do (
       out : endcons(["flux_surf", maxwellName("maxwell_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
-      out : endcons(["wall_flux_surf", maxwellName("maxwell_wall_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
+      out : endcons(["mapped_flux_surf", maxwellName("maxwell_mapped_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
+      out : endcons(["mapped_wall_flux_surf", maxwellName("maxwell_mapped_wall_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
       out : endcons(["surf", maxwellName("maxwell_surf", clab[dir], c, b, p), dir, c, b, p], out)
     )
   ),

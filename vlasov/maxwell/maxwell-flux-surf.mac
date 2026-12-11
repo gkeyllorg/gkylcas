@@ -3,27 +3,32 @@
    terms (vlasov/dg_fluid/fluid-euler-surf.mac):
 
    - maxwell_flux_surf: the numerical flux of one interface as an expansion on the surface basis.
-     The traces of the fields of the two cells are evaluated at the surface Gauss-Legendre nodes
-     and divided by the position-map Jacobian of their cell along the direction of the face and by
-     the projection of the Jacobian of the map of the grid of their cell (rjac of struct
-     gkyl_dg_map_face of gkyl_dg_metric_records; 1 without a map, map_stride 0). At each node the
-     Riemann solver of gkyl_maxwell_frame_face_flux (the Roe or the Lax flux, with tau the
-     fraction of the Roe dissipation) gives the flux in the frame of the face at the node (struct
-     gkyl_maxwell_frame_face, which the updater prepares from the frames of
+     The traces of the fields of the two cells, divided by the position-map Jacobian of their cell
+     along the direction of the face, are evaluated at the (p+1)^(cdim-1) surface Gauss-Legendre
+     nodes. At each node the Riemann solver of gkyl_maxwell_frame_face_flux (the Roe or the Lax
+     flux, with tau the fraction of the Roe dissipation) gives the flux in the frame of the face at
+     the node (struct gkyl_maxwell_frame_face, which the updater prepares from the frames of
      gkyl_dg_metric_records), and quadrature gives its expansion on the surface basis. The faces
      hold the geometry: the spacetime and the chart (GR Maxwell, or Maxwell's equations in
-     curvilinear coordinates), the map of the grid (the area of the face in lenr, the shift and
-     the correction speeds) or Cartesian coordinates of flat space, where all nodes share one face
-     (face_stride 0). The evolved fields carry the position-map Jacobian; the Jacobians transverse
-     to the face are continuous across it. The kernel returns the CFL rate of the face, the
-     largest over the nodes of (2p+1) s max(r_l, r_r)/dx, with s the largest wave speed of the
-     node and r_l, r_r the reciprocals that divide the traces of the two cells. The updater that
-     loops over the faces (gkyl_dg_maxwell_conf_flux_surf) calls it once per interface and stores
-     the result, and calls it with the exterior state of a flux boundary condition on a boundary
-     face.
-   - maxwell_wall_flux_surf: the numerical flux of a boundary face of a wall, between the trace of
-     the boundary cell and its reflection in the frame of the face at each node
-     (gkyl_maxwell_frame_face_wall_flux), as maxwell_flux_surf computes the flux of an interface.
+     curvilinear coordinates) or Cartesian coordinates of flat space, where all nodes share one
+     face (face_stride 0). The evolved fields carry the position-map
+     Jacobian; the Jacobians transverse to the face are continuous across it. The kernel returns
+     the CFL rate of the face, (2p+1) smax max(1/J_l, 1/J_r)/dx, with smax the largest wave speed
+     of the nodes. The updater that loops over the faces (gkyl_dg_maxwell_conf_flux_surf) calls it
+     once per interface and stores the result, and calls it with the exterior state of a flux
+     boundary condition on a boundary face.
+   - maxwell_mapped_flux_surf: the numerical flux of one interface of a grid mapped by mapc2p, as
+     maxwell_flux_surf, from the fields Q_h without the Jacobian of the map of the two cells
+     (maxwell_divide_map_jac), at the (p+2)^(cdim-1) surface Gauss-Legendre nodes of the geometry
+     (gkyl_dg_metric_records with a gkyl_dg_geom of nquad = p + 2). The frames of the faces carry
+     the area of the face in lenr and the shift. The kernel returns the CFL rate of the face, the
+     largest over the nodes of (2p+1) s max(r_l, r_r)/dx, with s the wave speed of the node and
+     r_l, r_r the reciprocals of the traces of the projections of the Jacobian of the map of the
+     two cells at the node (rjac of struct gkyl_dg_map_face).
+   - maxwell_mapped_wall_flux_surf: the numerical flux of a boundary face of a wall of a mapped
+     grid, between the trace of Q_h of the boundary cell and its reflection in the frame of the
+     face at each node (gkyl_maxwell_frame_face_wall_flux), as maxwell_mapped_flux_surf computes
+     the flux of an interface.
    - maxwell_surf: the surface increments of a cell from the stored fluxes of its lower and its
      upper face. */
 
@@ -39,10 +44,27 @@ cvars : [x, y, z]$
 emFlds : ["ex", "ey", "ez", "bx", "by", "bz", "phi", "psi"]$
 emLhs : [outEx, outEy, outEz, outBx, outBy, outBz, outPhi, outPsi]$
 
+/* Expansion on the surface basis of the flux at the nodes (flux_n, component k of node i at
+   flux_n[k numNodes + i]): the projection of its nodal interpolant, which the Gauss-Legendre
+   quadrature of the nodes integrates exactly. */
+printMaxwellFluxProjection(fh, cdim, surfVars, bSurf, basisNodal, numNodes) := block(
+  [NSurf,k,i,m,flux_e,flux_c],
+  NSurf : length(bSurf),
+  for k : 1 thru 8 do (
+    flux_e : sum(flux_n[(k-1)*numNodes+i-1]*basisNodal[i], i, 1, numNodes),
+    flux_c : if cdim = 1 then [flux_e] else calcInnerProdList(surfVars, 1, bSurf, flux_e),
+    for m : 1 thru NSurf do (
+      printf(fh, "  flux[~a] = ~a; ~%", (k-1)*NSurf+m-1, float(expand(flux_c[m])))
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%")
+);
+
 /* Numerical flux of the interface between the cells l and r along direction dir. */
 calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
-  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,surfNodes,numNodes,basisNodal,s,k,i,m,jacOff,
-   trace_e,trace_n,flux_e,flux_c],
+  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,surfNodes,numNodes,basisNodal,s,k,i,jacOff,trace_e,
+   trace_n],
 
   kill(varsC, bC),
 
@@ -74,8 +96,7 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
 
   printf(fh, "GKYL_CU_DH double ~a~a_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *dx,
     const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_maxwell_frame_face *face,
-    int face_stride, const struct gkyl_dg_map_face *map, int map_stride, const double *em_l,
-    const double *em_r, double* GKYL_RESTRICT flux) ~%{ ~%",
+    int face_stride, const double *em_l, const double *em_r, double* GKYL_RESTRICT flux) ~%{ ~%",
     funcNm, cvars[dir], cdim, basisFun, polyOrder),
   printf(fh, "  // meq:           Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of~%"),
   printf(fh, "  //                light c and correction speeds chi, gamma (in units of c).~%"),
@@ -84,9 +105,6 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "  // face:          Prepared faces of the interface: node i (of ~a surface Gauss-Legendre nodes)~%", numNodes),
   printf(fh, "  //                takes face[i*face_stride].~%"),
   printf(fh, "  // face_stride:   1 for a face per node, 0 for one face of all nodes.~%"),
-  printf(fh, "  // map:           Terms of the map of the grid at the nodes of the interface: node i takes~%"),
-  printf(fh, "  //                map[i*map_stride] (rjac[0] of the left cell, rjac[1] of the right cell).~%"),
-  printf(fh, "  // map_stride:    1 for terms per node, 0 for one set of terms of all nodes.~%"),
   printf(fh, "  // em_l/r:        [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian, in the cells left/right~%"),
   printf(fh, "  //                of the interface.~%"),
   printf(fh, "  // flux:          Output surface expansion of the numerical flux, along the coordinate~%"),
@@ -96,11 +114,6 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
 
   printf(fh, "  const double rjac_l = 1.0/jacob_pos_l[~a]; ~%", jacOff),
   printf(fh, "  const double rjac_r = 1.0/jacob_pos_r[~a]; ~%", jacOff),
-  printf(fh, "  double rjac_l_n[~a], rjac_r_n[~a]; ~%", numNodes, numNodes),
-  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
-  printf(fh, "    rjac_l_n[i] = rjac_l*map[i*map_stride].rjac[0]; ~%"),
-  printf(fh, "    rjac_r_n[i] = rjac_r*map[i*map_stride].rjac[1]; ~%"),
-  printf(fh, "  } ~%"),
   printf(fh, "~%"),
   for s in ["l", "r"] do (
     for k : 1 thru 8 do (
@@ -109,8 +122,8 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
     printf(fh, "~%")
   ),
 
-  /* Traces of the two cells at the nodes, without the Jacobians: q_l (left cell, its upper edge)
-     and q_r (right cell, its lower edge); 8 components per node. */
+  /* Traces of the two cells at the nodes, without the Jacobian of direction dir: q_l (left cell,
+     its upper edge) and q_r (right cell, its lower edge); 8 components per node. */
   printf(fh, "  double q_l[~a]; ~%", 8*numNodes),
   printf(fh, "  double q_r[~a]; ~%", 8*numNodes),
   for s in [["l", 1], ["r", -1]] do (
@@ -118,8 +131,96 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
       trace_e : subst(cv=s[2], doExpand1(eval_string(sconcat(emFlds[k], "_", s[1])), bC)),
       trace_n : if cdim = 1 then [trace_e] else evAtNodes(trace_e, surfNodes, surfVars),
       for i : 1 thru numNodes do (
-        printf(fh, "  q_~a[~a] = rjac_~a_n[~a]*(~a); ~%", s[1], 8*(i-1)+k-1, s[1], i-1, float(expand(trace_n[i])))
+        printf(fh, "  q_~a[~a] = rjac_~a*(~a); ~%", s[1], 8*(i-1)+k-1, s[1], float(expand(trace_n[i])))
       )
+    ),
+    printf(fh, "~%")
+  ),
+
+  /* Flux at each node in the frame of the node, along the coordinate direction. */
+  printf(fh, "  double flux_n[~a]; ~%", 8*numNodes),
+  printf(fh, "  double smax = 0.0; ~%"),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
+  printf(fh, "    double fhat[8]; ~%"),
+  printf(fh, "    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, &face[i*face_stride], ~%"),
+  printf(fh, "      &q_l[8*i], &q_r[8*i], fhat); ~%"),
+  printf(fh, "    smax = fmax(smax, s); ~%"),
+  printf(fh, "    for (int k = 0; k < 8; ++k) { ~%"),
+  printf(fh, "      flux_n[k*~a + i] = fhat[k]; ~%", numNodes),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  printMaxwellFluxProjection(fh, cdim, surfVars, bSurf, basisNodal, numNodes),
+
+  printf(fh, "  return ~a*fmax(rjac_l, rjac_r)*smax/dx[~a]; ~%", float(2*polyOrder+1), dir-1),
+  printf(fh, "} ~%")
+);
+
+/* Surface variables, surface basis, and the (p+2)^(cdim-1) surface Gauss-Legendre nodes of the
+   geometry of a mapped grid with their nodal (Lagrange) basis of degree p + 1, of the faces of
+   direction dir: [surfVars, bSurf, surfNodes, basisNodal]. */
+maxwellMappedSurfNodes(dir, cdim, basisFun, polyOrder, varsC) := block(
+  [surfVars,surfNodes],
+  surfVars : delete(varsC[dir],varsC),
+  if cdim = 1 then [surfVars, [1], [[]], [1]]
+  else (
+    surfNodes : gaussOrd(polyOrder+2, cdim-1),
+    [surfVars, basisFromVars(basisFun,surfVars,polyOrder), surfNodes,
+     getVarsNodalBasisWithNodes("Tensor", cdim-1, polyOrder+1, surfVars, surfNodes)]
+  )
+);
+
+/* Numerical flux of the interface between the cells l and r of a mapped grid along direction
+   dir, from the fields without the Jacobian of the map of the two cells. */
+calcMaxwellMappedFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
+  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,surfNodes,numNodes,basisNodal,s,k,i,trace_e,trace_n],
+
+  kill(varsC, bC),
+  [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+  cv : varsC[dir],
+  [surfVars, bSurf, surfNodes, basisNodal] : maxwellMappedSurfNodes(dir, cdim, basisFun, polyOrder, varsC),
+  NSurf : length(bSurf),
+  numNodes : length(surfNodes),
+
+  printf(fh, "GKYL_CU_DH double ~a~a_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *dx,
+    const struct gkyl_maxwell_frame_face *face, const struct gkyl_dg_map_face *map,
+    const double *em_l, const double *em_r, double* GKYL_RESTRICT flux) ~%{ ~%",
+    funcNm, cvars[dir], cdim, basisFun, polyOrder),
+  printf(fh, "  // meq:      Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of light c~%"),
+  printf(fh, "  //           and correction speeds chi, gamma (in units of c).~%"),
+  printf(fh, "  // dx[NDIM]: Cell spacing.~%"),
+  printf(fh, "  // face:     Prepared faces of the interface: node i (of ~a surface Gauss-Legendre nodes) takes~%", numNodes),
+  printf(fh, "  //           face[i].~%"),
+  printf(fh, "  // map:      Terms of the map of the grid at the nodes of the interface: node i takes map[i]~%"),
+  printf(fh, "  //           (rjac[0] of the left cell, rjac[1] of the right cell).~%"),
+  printf(fh, "  // em_l/r:   [Ex, Ey, Ez, Bx, By, Bz, phi, psi] without the Jacobian of the map~%"),
+  printf(fh, "  //           (maxwell_divide_map_jac), in the cells left/right of the interface.~%"),
+  printf(fh, "  // flux:     Output surface expansion of the numerical flux, along the coordinate~%"),
+  printf(fh, "  //           direction (8 components, ~a modes each).~%", NSurf),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
+  printf(fh, "~%"),
+
+  for s in ["l", "r"] do (
+    for k : 1 thru 8 do (
+      printf(fh, "  const double *~a_~a = &em_~a[~a]; ~%", emFlds[k], s, s, (k-1)*NC)
+    ),
+    printf(fh, "~%")
+  ),
+
+  /* Traces of the two cells at the nodes: q_l (left cell, its upper edge) and q_r (right cell, its
+     lower edge); 8 components per node. */
+  printf(fh, "  double q_l[~a]; ~%", 8*numNodes),
+  printf(fh, "  double q_r[~a]; ~%", 8*numNodes),
+  for s in [["l", 1], ["r", -1]] do (
+    for k : 1 thru 8 do (
+      trace_e : subst(cv=s[2], doExpand1(eval_string(sconcat(emFlds[k], "_", s[1])), bC)),
+      trace_n : if cdim = 1 then [trace_e] else evAtNodes(trace_e, surfNodes, surfVars),
+      for i : 1 thru numNodes do (
+        printf(fh, "  q_~a[~a] = ~a; ~%", s[1], 8*(i-1)+k-1, float(expand(trace_n[i])))
+      ),
+      flush_output(fh)
     ),
     printf(fh, "~%")
   ),
@@ -129,9 +230,9 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "  double rate = 0.0; ~%"),
   printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
   printf(fh, "    double fhat[8]; ~%"),
-  printf(fh, "    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, &face[i*face_stride], ~%"),
-  printf(fh, "      &q_l[8*i], &q_r[8*i], fhat); ~%"),
-  printf(fh, "    rate = fmax(rate, ~a*fmax(rjac_l_n[i], rjac_r_n[i])*s); ~%", float(2*polyOrder+1)),
+  printf(fh, "    double s = gkyl_maxwell_frame_face_flux(meq->rp_type, meq->tau, meq->c, &face[i], &q_l[8*i], ~%"),
+  printf(fh, "      &q_r[8*i], fhat); ~%"),
+  printf(fh, "    rate = fmax(rate, ~a*fmax(map[i].rjac[0], map[i].rjac[1])*s); ~%", float(2*polyOrder+1)),
   printf(fh, "    for (int k = 0; k < 8; ++k) { ~%"),
   printf(fh, "      flux_n[k*~a + i] = fhat[k]; ~%", numNodes),
   printf(fh, "    } ~%"),
@@ -144,75 +245,44 @@ calcMaxwellFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "} ~%")
 );
 
-/* Expansion on the surface basis of the flux at the nodes (flux_n, component k of node i at
-   flux_n[k numNodes + i]): the projection of its nodal interpolant, which the Gauss-Legendre
-   quadrature of the nodes integrates exactly. */
-printMaxwellFluxProjection(fh, cdim, surfVars, bSurf, basisNodal, numNodes) := block(
-  [NSurf,k,i,m,flux_e,flux_c],
-  NSurf : length(bSurf),
-  for k : 1 thru 8 do (
-    flux_e : sum(flux_n[(k-1)*numNodes+i-1]*basisNodal[i], i, 1, numNodes),
-    flux_c : if cdim = 1 then [flux_e] else calcInnerProdList(surfVars, 1, bSurf, flux_e),
-    for m : 1 thru NSurf do (
-      printf(fh, "  flux[~a] = ~a; ~%", (k-1)*NSurf+m-1, float(expand(flux_c[m])))
-    ),
-    flush_output(fh)
-  ),
-  printf(fh, "~%")
-);
-
-/* Numerical flux of a boundary face of a wall along direction dir: the face on the lower edge
-   (the boundary cell to its right, edge_sign = -1) or on the upper edge (to its left,
+/* Numerical flux of a boundary face of a wall of a mapped grid along direction dir, from the
+   fields without the Jacobian of the map of the boundary cell: the face on the lower edge (the
+   boundary cell to its right, edge_sign = -1) or on the upper edge (to its left,
    edge_sign = +1). The trace of the boundary cell at the face is the even part of its expansion
    in the direction of the face plus edge_sign times the odd part. */
-calcMaxwellWallFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
-  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,surfNodes,numNodes,basisNodal,k,i,jacOff,
-   fld_e,up_e,lo_e,even_n,odd_n],
+calcMaxwellMappedWallFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := block(
+  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,surfNodes,numNodes,basisNodal,k,i,fld_e,up_e,lo_e,even_n,
+   odd_n],
 
   kill(varsC, bC),
   [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
   NC : length(bC),
   cv : varsC[dir],
-  surfVars : delete(cv,varsC),
-  if cdim = 1 then (
-    bSurf : [1],
-    surfNodes : [[]],
-    basisNodal : [1]
-  ) else (
-    bSurf : basisFromVars(basisFun,surfVars,polyOrder),
-    surfNodes : gaussOrd(polyOrder+1, cdim-1),
-    basisNodal : getVarsNodalBasisWithNodes("Tensor", cdim-1, polyOrder, surfVars, surfNodes)
-  ),
+  [surfVars, bSurf, surfNodes, basisNodal] : maxwellMappedSurfNodes(dir, cdim, basisFun, polyOrder, varsC),
   NSurf : length(bSurf),
   numNodes : length(surfNodes),
-  jacOff : (polyOrder+1)*(dir-1),
 
   printf(fh, "GKYL_CU_DH double ~a~a_~ax_~a_p~a(const gkyl_maxwell_inp *meq, const double *dx,
-    const double *jacob_pos, const struct gkyl_maxwell_frame_face *face, int face_stride,
-    const struct gkyl_dg_map_face *map, int map_stride, int edge_sign, const double *sign,
-    const double *em, double* GKYL_RESTRICT flux) ~%{ ~%",
+    const struct gkyl_maxwell_frame_face *face, const struct gkyl_dg_map_face *map, int edge_sign,
+    const double *sign, const double *em, double* GKYL_RESTRICT flux) ~%{ ~%",
     funcNm, cvars[dir], cdim, basisFun, polyOrder),
-  printf(fh, "  // meq:           Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of~%"),
-  printf(fh, "  //                light c and correction speeds chi, gamma (in units of c).~%"),
-  printf(fh, "  // dx[NDIM]:      Cell spacing.~%"),
-  printf(fh, "  // jacob_pos:     Position-map Jacobian of the boundary cell.~%"),
-  printf(fh, "  // face:          Prepared faces of the boundary face: node i (of ~a surface Gauss-Legendre~%", numNodes),
-  printf(fh, "  //                nodes) takes face[i*face_stride].~%"),
-  printf(fh, "  // face_stride:   1 for a face per node, 0 for one face of all nodes.~%"),
-  printf(fh, "  // map:           Terms of the map of the grid at the nodes of the face: node i takes~%"),
-  printf(fh, "  //                map[i*map_stride] (rjac[0] of the cell left of the face, rjac[1] of the cell~%"),
-  printf(fh, "  //                right of it).~%"),
-  printf(fh, "  // map_stride:    1 for terms per node, 0 for one set of terms of all nodes.~%"),
-  printf(fh, "  // edge_sign:     -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
-  printf(fh, "  //                the upper edge (the boundary cell is left of it).~%"),
-  printf(fh, "  // sign:          Signs of the components of the reflection in the frame of the face.~%"),
-  printf(fh, "  // em:            [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian, in the boundary cell.~%"),
-  printf(fh, "  // flux:          Output surface expansion of the numerical flux, along the coordinate~%"),
-  printf(fh, "  //                direction (8 components, ~a modes each).~%", NSurf),
+  printf(fh, "  // meq:       Riemann solver (rp_type), fraction tau of the Roe dissipation, speed of light c~%"),
+  printf(fh, "  //            and correction speeds chi, gamma (in units of c).~%"),
+  printf(fh, "  // dx[NDIM]:  Cell spacing.~%"),
+  printf(fh, "  // face:      Prepared faces of the boundary face: node i (of ~a surface Gauss-Legendre~%", numNodes),
+  printf(fh, "  //            nodes) takes face[i].~%"),
+  printf(fh, "  // map:       Terms of the map of the grid at the nodes of the face: node i takes map[i]~%"),
+  printf(fh, "  //            (rjac[0] of the cell left of the face, rjac[1] of the cell right of it).~%"),
+  printf(fh, "  // edge_sign: -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
+  printf(fh, "  //            the upper edge (the boundary cell is left of it).~%"),
+  printf(fh, "  // sign:      Signs of the components of the reflection in the frame of the face.~%"),
+  printf(fh, "  // em:        [Ex, Ey, Ez, Bx, By, Bz, phi, psi] without the Jacobian of the map~%"),
+  printf(fh, "  //            (maxwell_divide_map_jac), in the boundary cell.~%"),
+  printf(fh, "  // flux:      Output surface expansion of the numerical flux, along the coordinate~%"),
+  printf(fh, "  //            direction (8 components, ~a modes each).~%", NSurf),
   printf(fh, "  // Returns the CFL rate of the face.~%"),
   printf(fh, "~%"),
 
-  printf(fh, "  const double rjac_pos = 1.0/jacob_pos[~a]; ~%", jacOff),
   printf(fh, "  const double es = edge_sign; ~%"),
   printf(fh, "  // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the~%"),
   printf(fh, "  // upper edge.~%"),
@@ -234,22 +304,18 @@ calcMaxwellWallFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder) := bloc
     for i : 1 thru numNodes do (
       printf(fh, "  q[~a] = (~a)+es*(~a); ~%", 8*(i-1)+k-1, float(expand(even_n[i])),
         float(expand(odd_n[i])))
-    )
+    ),
+    flush_output(fh)
   ),
   printf(fh, "~%"),
 
   printf(fh, "  double flux_n[~a]; ~%", 8*numNodes),
   printf(fh, "  double rate = 0.0; ~%"),
   printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
-  printf(fh, "    double rjac = rjac_pos*map[i*map_stride].rjac[side]; ~%"),
-  printf(fh, "    double q_i[8]; ~%"),
-  printf(fh, "    for (int k = 0; k < 8; ++k) { ~%"),
-  printf(fh, "      q_i[k] = rjac*q[8*i + k]; ~%"),
-  printf(fh, "    } ~%"),
   printf(fh, "    double fhat[8]; ~%"),
-  printf(fh, "    double s = gkyl_maxwell_frame_face_wall_flux(meq->rp_type, meq->tau, meq->c, &face[i*face_stride], ~%"),
-  printf(fh, "      sign, edge_sign, q_i, fhat); ~%"),
-  printf(fh, "    rate = fmax(rate, ~a*rjac*s); ~%", float(2*polyOrder+1)),
+  printf(fh, "    double s = gkyl_maxwell_frame_face_wall_flux(meq->rp_type, meq->tau, meq->c, &face[i], sign, ~%"),
+  printf(fh, "      edge_sign, &q[8*i], fhat); ~%"),
+  printf(fh, "    rate = fmax(rate, ~a*map[i].rjac[side]*s); ~%", float(2*polyOrder+1)),
   printf(fh, "    for (int k = 0; k < 8; ++k) { ~%"),
   printf(fh, "      flux_n[k*~a + i] = fhat[k]; ~%", numNodes),
   printf(fh, "    } ~%"),

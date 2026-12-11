@@ -3,13 +3,17 @@ load("vlasov/maxwell/maxwell-kernel-lists.mac")$
 load(stringproc)$
 /* This script calls the functions which calculate the
    updates from the volume term for updating Maxwell's
-   equations. */
+   equations, on grids without a map and mapped by mapc2p,
+   and the fields without the Jacobian of the map,
+   maxwellVolKernels() (maxwell-kernel-lists.mac). */
 
 for k in maxwellVolKernels() do block([fam, name, dir, cdim, basisFun, polyOrder, fh],
   [fam, name, dir, cdim, basisFun, polyOrder] : k,
   disp(name),
   fh : openw(sconcat("~/max-out/", name, ".c")),
   if (fam = "vol") then calcMaxwellVolUpdater(fh, sconcat("maxwell_vol_", cdim, "x_", basisFun), cdim, basisFun, polyOrder)
+  elseif (fam = "mapped_vol") then calcMaxwellMappedVolUpdater(fh, sconcat("maxwell_mapped_vol_", cdim, "x_", basisFun), cdim, basisFun, polyOrder)
+  elseif (fam = "divide_map_jac") then calcMaxwellDivideMapJac(fh, sconcat("maxwell_divide_map_jac_", cdim, "x_", basisFun), cdim, basisFun, polyOrder)
   else error("ms-maxwell-vol: unknown kernel family ", fam),
   close(fh)
 )$

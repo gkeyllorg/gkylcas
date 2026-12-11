@@ -1,9 +1,9 @@
 load("vlasov/maxwell/maxwell-flux-surf.mac")$
 load("vlasov/maxwell/maxwell-kernel-lists.mac")$
 load(stringproc)$
-/* This script calls the functions which calculate the numerical flux of an interface and of a
-   boundary face of a wall and the updates from the surface terms of Maxwell's equations,
-   maxwellSurfKernels()
+/* This script calls the functions which calculate the numerical flux of an interface, those of
+   an interface and of a boundary face of a wall of a mapped grid, and the updates from the
+   surface terms of Maxwell's equations, maxwellSurfKernels()
    (maxwell-kernel-lists.mac). The generators append the direction and the basis to the head
    they are given. */
 
@@ -13,7 +13,8 @@ for k in maxwellSurfKernels() do block([fam, name, dir, cdim, basisFun, polyOrde
   fh : openw(sconcat("~/max-out/", name, ".c")),
   printf(fh, "#include <gkyl_maxwell_kernels.h> ~%"),
   if (fam = "flux_surf") then calcMaxwellFluxSurfInDir(dir, fh, "maxwell_flux_surf", cdim, basisFun, polyOrder)
-  elseif (fam = "wall_flux_surf") then calcMaxwellWallFluxSurfInDir(dir, fh, "maxwell_wall_flux_surf", cdim, basisFun, polyOrder)
+  elseif (fam = "mapped_flux_surf") then calcMaxwellMappedFluxSurfInDir(dir, fh, "maxwell_mapped_flux_surf", cdim, basisFun, polyOrder)
+  elseif (fam = "mapped_wall_flux_surf") then calcMaxwellMappedWallFluxSurfInDir(dir, fh, "maxwell_mapped_wall_flux_surf", cdim, basisFun, polyOrder)
   elseif (fam = "surf") then calcMaxwellUpdateInDir(dir, fh, "maxwell_surf", cdim, basisFun, polyOrder)
   else error("ms-maxwell-surf: unknown kernel family ", fam),
   close(fh)

@@ -1,22 +1,33 @@
 /* This script generates the kernels for the volume terms of Maxwell's equations (with the
    correction potentials phi and psi of div E and div B), in any geometry:
-   maxwell_vol_<c>x_<basis>_p<p>(meq, dx, jacob_pos, metric, metric_stride, map, map_stride, q,
-   out).
+   maxwell_vol_<c>x_<basis>_p<p>(meq, dx, jacob_pos, metric, metric_stride, q, out).
 
-   The fields are evaluated at the (p+1)^cdim Gauss-Legendre nodes of the cell and divided by the
-   projection of the Jacobian of the map of the grid at the node (rjac of struct gkyl_dg_map_vol of
-   gkyl_dg_metric_records). gkyl_maxwell_node_flux gives their fluxes F^i along the directions of
-   the chart from the metric of the node (struct gkyl_gr_node_metric): the spacetime and the chart
-   (GR Maxwell, or Maxwell's equations in curvilinear coordinates) or Cartesian coordinates of flat
-   space, where all nodes share one metric (metric_stride 0). The flux along direction d is
-   sum_i J e^d_i F^i (jac_dual of the map; i < cdim: the dual vectors of a map of cdim directions
-   have no other components). Without a map all nodes share the identity and a reciprocal of 1
-   (map_stride 0). The volume term of each direction d is the integral of the derivative of the
-   test functions times the flux, by the Gauss-Legendre quadrature of the nodes (the integral of
-   the nodal interpolant of the flux), times 2/(dx_d J_d), with J_d the position-map Jacobian of
-   direction d (the evolved fields carry the position-map Jacobian). The quadrature is exact when
-   the flux is a polynomial of degree p in each direction, as in flat space in Cartesian
-   coordinates. The kernels return no CFL rate: the face kernels (maxwell-flux-surf.mac) give it. */
+   The fields are evaluated at the (p+1)^cdim Gauss-Legendre nodes of the cell, where
+   gkyl_maxwell_node_flux gives the fluxes along the coordinate directions from the metric of the
+   node (struct gkyl_gr_node_metric of gkyl_dg_metric_records): the spacetime and the chart (GR
+   Maxwell, or Maxwell's equations in curvilinear coordinates) or Cartesian coordinates of flat
+   space, where all nodes share one metric (metric_stride 0). The volume term of each direction d
+   is the integral of the derivative of the test functions times the flux, by the Gauss-Legendre
+   quadrature of the nodes (the integral of the nodal interpolant of the flux), times
+   2/(dx_d J_d), with J_d the position-map Jacobian of direction d (the evolved fields carry the
+   position-map Jacobian). The quadrature is exact when the flux is a polynomial of degree p in each direction,
+   as in flat space in Cartesian coordinates. The kernels return no CFL rate: the face kernels
+   (maxwell-flux-surf.mac) give it.
+
+   On a grid mapped by mapc2p the state is q = J Q, with J the Jacobian of the map and Q the
+   fields in the Cartesian components, and the kernels take the (p+2)^cdim Gauss-Legendre nodes
+   of the geometry (gkyl_dg_metric_records with a gkyl_dg_geom of nquad = p + 2):
+   - maxwell_divide_map_jac_<c>x_<basis>_p<p>(map, em, em_no_J): the fields Q_h of the state, the
+     projection on the basis, by the quadrature of the nodes, of the values of q at the nodes
+     times rjac, the reciprocal of the projection of J at the node (struct gkyl_dg_map_vol).
+   - maxwell_mapped_vol_<c>x_<basis>_p<p>(meq, dx, metric, map, em, out): the volume term of q
+     from Q_h, whose values at the nodes give the fluxes F^i of gkyl_maxwell_node_flux along the
+     directions of the chart; the flux along direction d is sum_i J e^d_i F^i (jac_dual of the
+     map; i < cdim: the dual vectors of a map of cdim directions have no other components). The
+     quadrature of p + 2 nodes integrates exactly the products of Q_h, its derivatives and the
+     metric terms of the cubic map (degree 2p + 2 per direction in 2x, 3p + 1 in 3x with the curl
+     form of degree p + 1, up to p = 2), so with the face fluxes of Q_h (maxwell-flux-surf.mac)
+     the central flux conserves the energy int Q_h q exactly. */
 
 load("core/modal-basis.mac");
 load("core/nodal_operations/nodal_functions.mac");
@@ -43,8 +54,7 @@ calcMaxwellVolUpdater(fh, funcNm, cdim, basisFun, polyOrder) := block(
 
   printf(fh, "#include <gkyl_maxwell_kernels.h> ~%"),
   printf(fh, "GKYL_CU_DH void ~a_p~a(const gkyl_maxwell_inp *meq, const double *dx, const double *jacob_pos,
-    const struct gkyl_gr_node_metric *metric, int metric_stride, const struct gkyl_dg_map_vol *map,
-    int map_stride, const double *q, double* GKYL_RESTRICT out) ~%{ ~%",
+    const struct gkyl_gr_node_metric *metric, int metric_stride, const double *q, double* GKYL_RESTRICT out) ~%{ ~%",
     funcNm, polyOrder),
   printf(fh, "  // meq:           Speed of light c and correction speeds chi, gamma (in units of c).~%"),
   printf(fh, "  // dx[NDIM]:      Cell spacing.~%"),
@@ -52,8 +62,6 @@ calcMaxwellVolUpdater(fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "  // metric:        Metric at the nodes: node i (of ~a volume Gauss-Legendre nodes) takes~%", numNodes),
   printf(fh, "  //                metric[i*metric_stride].~%"),
   printf(fh, "  // metric_stride: 1 for a metric per node, 0 for one metric of all nodes.~%"),
-  printf(fh, "  // map:           Terms of the map of the grid at the nodes: node i takes map[i*map_stride].~%"),
-  printf(fh, "  // map_stride:    1 for terms per node, 0 for one set of terms of all nodes.~%"),
   printf(fh, "  // q:             [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian.~%"),
   printf(fh, "  // out:           Incremented output.~%"),
   printf(fh, "~%"),
@@ -85,17 +93,138 @@ calcMaxwellVolUpdater(fh, funcNm, cdim, basisFun, polyOrder) := block(
   /* Fluxes at the nodes: direction d, component k of node i at flux_n[(8 d + k) numNodes + i]. */
   printf(fh, "  double flux_n[~a]; ~%", 8*cdim*numNodes),
   printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
-  printf(fh, "    const struct gkyl_dg_map_vol *map_i = &map[i*map_stride]; ~%"),
-  printf(fh, "    double q_i[8]; ~%"),
-  printf(fh, "    for (int k = 0; k < 8; ++k) { ~%"),
-  printf(fh, "      q_i[k] = map_i->rjac*q_n[8*i + k]; ~%"),
-  printf(fh, "    } ~%"),
   printf(fh, "    double f[3][8]; ~%"),
-  printf(fh, "    gkyl_maxwell_node_flux(meq->c, meq->chi, meq->gamma, &metric[i*metric_stride], q_i, f); ~%"),
+  printf(fh, "    gkyl_maxwell_node_flux(meq->c, meq->chi, meq->gamma, &metric[i*metric_stride], &q_n[8*i], f); ~%"),
+  printf(fh, "    for (int d = 0; d < ~a; ++d) { ~%", cdim),
+  printf(fh, "      for (int k = 0; k < 8; ++k) { ~%"),
+  printf(fh, "        flux_n[(8*d + k)*~a + i] = f[d][k]; ~%", numNodes),
+  printf(fh, "      } ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Volume terms: the derivatives of the test functions against the nodal interpolants of the
+     fluxes. */
+  for k : 1 thru 8 do (
+    volTerms : sum(
+      eval_string(sconcat("rdx_", clabels[d]))*calcInnerProdList(varsC, 1, diff(bC, varsC[d]),
+        sum(flux_n[(8*(d-1)+k-1)*numNodes+i-1]*basisNodal[i], i, 1, numNodes)),
+      d, 1, cdim),
+    writeCIncrExprsCollect1lhsc(lhs[k], volTerms),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+  printf(fh, "} ~%")
+)$
+
+/* Fields of a state densitized by the Jacobian of the map of the grid: the projection, by the
+   Gauss-Legendre quadrature of the (p+2)^cdim nodes (the integral of the nodal interpolant), of
+   the values of the state at the nodes times rjac of the terms of the map at the node. */
+calcMaxwellDivideMapJac(fh, funcNm, cdim, basisFun, polyOrder) := block(
+  [varsC,bC,nbasis,volNodes,numNodes,basisNodal,fld_n,proj_c,i,m],
+
+  kill(varsC, bC),
+  [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
+  nbasis : length(bC),
+
+  /* Volume Gauss-Legendre nodes of the geometry and their nodal (Lagrange) basis. */
+  volNodes : gaussOrd(polyOrder+2, cdim),
+  numNodes : length(volNodes),
+  basisNodal : getVarsNodalBasisWithNodes("Tensor", cdim, polyOrder+1, varsC, volNodes),
+
+  printf(fh, "#include <gkyl_maxwell_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a_p~a(const struct gkyl_dg_map_vol *map, const double *em,
+    double* GKYL_RESTRICT em_no_J) ~%{ ~%", funcNm, polyOrder),
+  printf(fh, "  // map:     Terms of the map of the grid at the nodes: node i (of ~a volume Gauss-Legendre~%", numNodes),
+  printf(fh, "  //          nodes) takes map[i].~%"),
+  printf(fh, "  // em:      [Ex, Ey, Ez, Bx, By, Bz, phi, psi] times the Jacobian of the map.~%"),
+  printf(fh, "  // em_no_J: Output fields without the Jacobian.~%"),
+  printf(fh, "~%"),
+
+  printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
+  printf(fh, "    const double *f = &em[c*~a]; ~%", nbasis),
+  printf(fh, "    double *g = &em_no_J[c*~a]; ~%", nbasis),
+  printf(fh, "~%"),
+  fld_n : evAtNodes(doExpand1(f, bC), volNodes, varsC),
+  printf(fh, "    double v_n[~a]; ~%", numNodes),
+  for i : 1 thru numNodes do (
+    printf(fh, "    v_n[~a] = map[~a].rjac*(~a); ~%", i-1, i-1, float(expand(fld_n[i])))
+  ),
+  printf(fh, "~%"),
+  proj_c : calcInnerProdList(varsC, 1, bC, sum(v_n[i-1]*basisNodal[i], i, 1, numNodes)),
+  for m : 1 thru nbasis do (
+    printf(fh, "    g[~a] = ~a; ~%", m-1, float(expand(proj_c[m])))
+  ),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%")
+)$
+
+/* Volume term of the state densitized by the Jacobian of the map of the grid, from its fields
+   without the Jacobian, at the (p+2)^cdim Gauss-Legendre nodes. */
+calcMaxwellMappedVolUpdater(fh, funcNm, cdim, basisFun, polyOrder) := block(
+  [varsC,bC,nbasis,volNodes,numNodes,basisNodal,clabels,flds,lhs,d,k,i,fld_n,volTerms],
+
+  kill(varsC, bC),
+  [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
+  nbasis : length(bC),
+
+  /* Volume Gauss-Legendre nodes of the geometry and their nodal (Lagrange) basis. */
+  volNodes : gaussOrd(polyOrder+2, cdim),
+  numNodes : length(volNodes),
+  basisNodal : getVarsNodalBasisWithNodes("Tensor", cdim, polyOrder+1, varsC, volNodes),
+
+  clabels : ["x", "y", "z"],
+  flds : [ex, ey, ez, bx, by, bz, ph, ps],
+  lhs : [outEx, outEy, outEz, outBx, outBy, outBz, outPh, outPs],
+
+  printf(fh, "#include <gkyl_maxwell_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a_p~a(const gkyl_maxwell_inp *meq, const double *dx,
+    const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map, const double *em,
+    double* GKYL_RESTRICT out) ~%{ ~%",
+    funcNm, polyOrder),
+  printf(fh, "  // meq:    Speed of light c and correction speeds chi, gamma (in units of c).~%"),
+  printf(fh, "  // dx[NDIM]: Cell spacing.~%"),
+  printf(fh, "  // metric: Metric at the nodes: node i (of ~a volume Gauss-Legendre nodes) takes metric[i].~%", numNodes),
+  printf(fh, "  // map:    Terms of the map of the grid at the nodes: node i takes map[i].~%"),
+  printf(fh, "  // em:     [Ex, Ey, Ez, Bx, By, Bz, phi, psi] without the Jacobian of the map~%"),
+  printf(fh, "  //         (maxwell_divide_map_jac).~%"),
+  printf(fh, "  // out:    Incremented output (the time derivative of the fields times the Jacobian).~%"),
+  printf(fh, "~%"),
+
+  for k : 1 thru 8 do (
+    printf(fh, "  const double *~a = &em[~a]; ~%", flds[k], (k-1)*nbasis)
+  ),
+  printf(fh, "~%"),
+  for k : 1 thru 8 do (
+    printf(fh, "  double *~a = &out[~a]; ~%", lhs[k], (k-1)*nbasis)
+  ),
+  printf(fh, "~%"),
+  for d : 1 thru cdim do (
+    printf(fh, "  const double rdx_~a = 2.0/dx[~a]; ~%", clabels[d], d-1)
+  ),
+  printf(fh, "~%"),
+
+  /* Fields at the nodes, 8 components per node. */
+  printf(fh, "  double q_n[~a]; ~%", 8*numNodes),
+  for k : 1 thru 8 do (
+    fld_n : evAtNodes(doExpand1(flds[k], bC), volNodes, varsC),
+    for i : 1 thru numNodes do (
+      printf(fh, "  q_n[~a] = ~a; ~%", 8*(i-1)+k-1, float(expand(fld_n[i])))
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  /* Fluxes along the directions of the grid at the nodes: direction d, component k of node i at
+     flux_n[(8 d + k) numNodes + i]. */
+  printf(fh, "  double flux_n[~a]; ~%", 8*cdim*numNodes),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
+  printf(fh, "    double f[3][8]; ~%"),
+  printf(fh, "    gkyl_maxwell_node_flux(meq->c, meq->chi, meq->gamma, &metric[i], &q_n[8*i], f); ~%"),
   printf(fh, "    for (int d = 0; d < ~a; ++d) { ~%", cdim),
   printf(fh, "      for (int k = 0; k < 8; ++k) { ~%"),
   printf(fh, "        flux_n[(8*d + k)*~a + i] = ~a; ~%", numNodes,
-    simplode(makelist(sconcat("map_i->jac_dual[d][", j-1, "]*f[", j-1, "][k]"), j, 1, cdim), "+")),
+    simplode(makelist(sconcat("map[i].jac_dual[d][", j-1, "]*f[", j-1, "][k]"), j, 1, cdim), "+")),
   printf(fh, "      } ~%"),
   printf(fh, "    } ~%"),
   printf(fh, "  } ~%"),
