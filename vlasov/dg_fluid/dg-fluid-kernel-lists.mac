@@ -7,13 +7,12 @@
      fluidSourceKernels(iso)        -> ms-fluid-vars-source.mac (Euler)
      fluidLimiterKernels(iso)       -> ms-fluid-vars-limiter.mac (Euler)
      fluidPositivityKernels(iso)    -> ms-fluid-vars-positivity.mac (Euler)
-     fluidKEKernels()               -> ms-fluid-vars-ke.mac
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
      srEulerKernels(ultraRel)       -> ms-fluid-sr-euler.mac (both)
      grEulerKernels(ultraRel)       -> ms-fluid-gr-euler.mac (both)
    ms-fluid-iso-euler.mac generates the isothermal kernels of all but
-   eulerWallFluxKernels; the kinetic energy and integrated variables do not
-   read the energy and serve both systems. The flow velocity and the pressure
+   eulerWallFluxKernels; the integrated variables do not read the energy and
+   serve both systems. The flow velocity and the pressure
    are computed at the interior Gauss-Legendre nodes by gkyl_dg_calc_fluid_vars,
    from the node values of the conf_nodal kernels. Each driver
    generates exactly its lists, and ms-fluid-euler-header.mac declares exactly
@@ -76,7 +75,6 @@ fluidSourceKernels(iso) := fluidCellKernels([["source", fluidVarsHead("source", 
                                              ["em_source", fluidVarsHead("em_source", iso)]], iso)$
 fluidLimiterKernels(iso) := fluidDirKernels([["limiter", fluidVarsHead("limiter", iso)]], iso)$
 fluidPositivityKernels(iso) := fluidCellKernels([["positivity", fluidVarsHead("positivity", iso)]], iso)$
-fluidKEKernels() := fluidCellKernels([["ke", "fluid_vars_ke"]], false)$
 fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$
 
 /* Special relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration

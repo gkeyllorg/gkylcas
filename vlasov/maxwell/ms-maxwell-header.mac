@@ -14,16 +14,6 @@ maxwellSignatures : [
     "const double *em_r", "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dx", "const double *flux_l", "const double *flux_r",
     "double* GKYL_RESTRICT out"]]],
-  ["calc_BB", ["void", ["const double *em", "double* GKYL_RESTRICT out"]]],
-  ["set_bvar", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *BB"]]],
-  ["copy_bvar", ["void", ["int count", "struct gkyl_nmat *x", "const double *em", "int* cell_avg_magB2",
-    "double* GKYL_RESTRICT bvar", "double* GKYL_RESTRICT bvar_surf"]]],
-  ["calc_num_ExB", ["void", ["const double *em", "double* GKYL_RESTRICT out"]]],
-  ["set_ExB", ["int", ["int count", "struct gkyl_nmat *A", "struct gkyl_nmat *rhs", "const double *num_ExB"]]],
-  ["copy_ExB", ["void", ["int count", "struct gkyl_nmat *x", "const double *em", "int* cell_avg_magB2",
-    "double* GKYL_RESTRICT ExB", "double* GKYL_RESTRICT ExB_surf"]]],
-  ["div_b", ["void", ["const double *dxv", "const double *bvar_surf_l", "const double *bvar_surf_c",
-    "const double *bvar_surf_r", "const double *bvar_c", "double* GKYL_RESTRICT max_b", "double* GKYL_RESTRICT div_b"]]],
   ["vars_limiter", ["void", ["double limiter_fac", "double c",
     "const struct gkyl_gr_face_frame *frame", "double *em_l", "double *em_c", "double *em_r"]]],
   ["bvar_nodal", ["int", ["const double *em", "double* GKYL_RESTRICT b"]]]
@@ -37,7 +27,6 @@ fh : openw("~/max-out/gkyl_maxwell_kernels.h")$
 
 printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
-printf(fh, "#include <gkyl_mat.h> ~%")$
 printf(fh, "#include <gkyl_maxwell_frame.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
@@ -47,8 +36,6 @@ printf(fh, "~%")$
 decorator : "GKYL_CU_DH "$
 for kl in [["Volume terms (maxwell/ms-maxwell-vol.mac).", maxwellVolKernels()],
            ["Interface fluxes and surface terms (maxwell/ms-maxwell-surf.mac).", maxwellSurfKernels()],
-           ["Magnetic unit vector and tensor, E x B velocity (maxwell/ms-em-vars.mac).", emVarsKernels()],
-           ["div(b) and max(|b_i|) (maxwell/ms-em-div-b.mac).", emDivBKernels()],
            ["Slope limiter of the EM variables (maxwell/ms-em-vars-limiter.mac).", emVarsLimiterKernels()],
            ["Nodal magnetic unit vector (maxwell/ms-em-bvar-nodal.mac).", emBvarNodalKernels()]] do
   printKernelDeclarations(fh, decorator, kl[1], kl[2], maxwellSignatures, maxwellGroup)$
