@@ -38,8 +38,8 @@ maxwellVolKernels() := block([out, cs, b, c, p],
   out
 )$
 
-/* Surface terms of Maxwell's equations: the numerical flux of an interface and the surface
-   increments of a cell from the stored fluxes of its two faces. */
+/* Surface terms of Maxwell's equations: the numerical flux of an interface, that of a boundary
+   face of a wall, and the surface increments of a cell from the stored fluxes of its two faces. */
 maxwellSurfKernels() := block([out, cs, b, c, p, dir, clab],
   out : [],
   clab : ["x", "y", "z"],
@@ -47,6 +47,7 @@ maxwellSurfKernels() := block([out, cs, b, c, p, dir, clab],
     [b, c, p] : cs,
     for dir : 1 thru c do (
       out : endcons(["flux_surf", maxwellName("maxwell_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
+      out : endcons(["wall_flux_surf", maxwellName("maxwell_wall_flux_surf", clab[dir], c, b, p), dir, c, b, p], out),
       out : endcons(["surf", maxwellName("maxwell_surf", clab[dir], c, b, p), dir, c, b, p], out)
     )
   ),
