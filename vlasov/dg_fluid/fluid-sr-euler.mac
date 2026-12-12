@@ -9,7 +9,7 @@
      product of two p = 1 factors, so this equals the exactly integrated volume term of the p = 1
      interpolants of the node values; it also returns the CFL frequency from the nodal |lambda+-|;
    - the surface terms as two kernels, as the Euler surface kernels: the numerical flux of one
-     interface, that of the Riemann solver of the wave equation object (sr_euler_numerical_flux of
+     interface, that of the Riemann solver and equation of state in par (sr_euler_numerical_flux of
      gkyl_wv_sr_euler_priv.h, sr_ultra_rel_euler_numerical_flux of gkyl_wv_sr_ultra_rel_euler_priv.h:
      each face state recovered once) at the surface Gauss-Legendre nodes, and the increments of a
      cell from the stored fluxes of its two faces;
@@ -160,25 +160,33 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
 )$
 
 /* Numerical flux of one interface in direction dir:
-   sr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(wv_eqn, geom, fluid_l, fluid_r, flux)
+   sr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, geom, fluid_l, fluid_r, flux)
    (sr_ultra_rel_euler_flux_surf... for the ultra-relativistic gas), the surface expansion of the
-   flux of the Riemann solver of the wave equation object at the surface Gauss-Legendre nodes,
+   flux of the Riemann solver of par (gkyl_sr_euler_inp: the solver and the equation of state;
+   gkyl_sr_ultra_rel_euler_inp: the solver and the adiabatic index) at the surface Gauss-Legendre
+   nodes,
    with the arguments and the layout of the Euler interface-flux kernels (euler_flux_surf,
    fluid-euler-surf.mac). The updater that loops over the faces (gkyl_dg_fluid_conf_flux_surf)
    calls it once per interface and stores the result.
    With isGr the kernel is that of the general relativistic system (fluid-gr-euler.mac):
-   gr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(wv_eqn, frame, fluid_l, fluid_r, flux), with one
+   gr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, frame, fluid_l, fluid_r, flux), with one
    orthonormal frame per surface node (struct gkyl_gr_face_frame) in place of the geometry of the
    interface; the flux of a node is that of the solver in its frame in the coordinates of the
    spacetime (gr_euler_numerical_flux with the lenr and the shift of the frame), rotated back
    with the reciprocal triple of the frame. */
 calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
-  [srFlds, nf, pre, grPre, varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf, basisStr, evalStr, k, i, s],
+  [srFlds, nf, pre, grPre, rotPre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf,
+   basisStr, evalStr, k, i, s],
 
   srFlds : srEulerFlds(isUltraRel),
   nf : length(srFlds),
   pre : srEulerPrefix(isUltraRel),
   grPre : sconcat("gr_", if isUltraRel then "ultra_rel_" else "", "euler"),
+  /* Plain-parameter rotations of the frame of the interface (GR: the reciprocal triple back). */
+  rotPre : sconcat(if isGr then grPre else pre, "_frame"),
+  parType : sconcat("gkyl_", if isGr then grPre else pre, "_inp"),
+  /* Equation of state of the solver: the adiabatic index of the ultra-relativistic gas. */
+  eosArg : if isUltraRel then "par->gas_gamma" else "&par->eos",
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis(basisFun, cdim, 1),
@@ -201,22 +209,22 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
   ),
   if isGr then (
-    printf(fh, "GKYL_CU_DH void ~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_face_frame *frame, ~%", funcNm),
+    printf(fh, "GKYL_CU_DH void ~a(const ~a *par, const struct gkyl_gr_face_frame *frame, ~%", funcNm, parType),
     printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
     if isUltraRel then
-      printf(fh, "  // wv_eqn:     Ultra-relativistic GR Euler wave equation: the Riemann solver for the flux at the interface.~%")
+      printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
     else
-      printf(fh, "  // wv_eqn:     GR Euler wave equation: the Riemann solver for the flux at the interface.~%"),
+      printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
     printf(fh, "  // frame:      Orthonormal frame, lenr and shift of the interface at each of its ~a surface~%", numNodes),
     printf(fh, "  //             Gauss-Legendre nodes (the lower face of the right cell).~%"),
     printf(fh, "  // fluid_l/r:  sqrt(gamma) ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
   ) else (
-    printf(fh, "GKYL_CU_DH void ~a(const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_wave_cell_geom *geom, ~%", funcNm),
+    printf(fh, "GKYL_CU_DH void ~a(const ~a *par, const struct gkyl_wave_cell_geom *geom, ~%", funcNm, parType),
     printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
     if isUltraRel then
-      printf(fh, "  // wv_eqn:     Ultra-relativistic SR Euler wave equation: the Riemann solver for the flux at the interface.~%")
+      printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
     else
-      printf(fh, "  // wv_eqn:     SR Euler wave equation: the Riemann solver for the flux at the interface.~%"),
+      printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
     printf(fh, "  // geom:       Geometry of the interface (the lower face of the right cell).~%"),
     printf(fh, "  // fluid_l/r:  ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
   ),
@@ -260,11 +268,11 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
       )
     ),
     if isGr then (
-      printf(fh, "  ~a_rot_to_local(wv_eqn, frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_l[~a], q_l_local[~a]); ~%", pre, i-1, i-1, i-1, i-1, i-1),
-      printf(fh, "  ~a_rot_to_local(wv_eqn, frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_r[~a], q_r_local[~a]); ~%", pre, i-1, i-1, i-1, i-1, i-1)
+      printf(fh, "  ~a_rot_to_local(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_l[~a], q_l_local[~a]); ~%", rotPre, i-1, i-1, i-1, i-1, i-1),
+      printf(fh, "  ~a_rot_to_local(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_r[~a], q_r_local[~a]); ~%", rotPre, i-1, i-1, i-1, i-1, i-1)
     ) else (
-      printf(fh, "  ~a_rot_to_local(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_l[~a], q_l_local[~a]); ~%", pre, dir-1, dir-1, dir-1, i-1, i-1),
-      printf(fh, "  ~a_rot_to_local(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_r[~a], q_r_local[~a]); ~%", pre, dir-1, dir-1, dir-1, i-1, i-1)
+      printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_l[~a], q_l_local[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1),
+      printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_r[~a], q_r_local[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1)
     ),
     printf(fh, "~%"),
     flush_output(fh)
@@ -274,9 +282,9 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
      coordinates of the spacetime, with the lenr and the shift of the frame of the node. */
   for i : 1 thru numNodes do (
     if isGr then
-      printf(fh, "  ~a_numerical_flux(wv_eqn, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a]); ~%", grPre, i-1, i-1, i-1, i-1, i-1)
+      printf(fh, "  ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a]); ~%", grPre, eosArg, i-1, i-1, i-1, i-1, i-1)
     else
-      printf(fh, "  ~a_numerical_flux(wv_eqn, q_l_local[~a], q_r_local[~a], fhat_local[~a]); ~%", pre, i-1, i-1, i-1)
+      printf(fh, "  ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], fhat_local[~a]); ~%", pre, eosArg, i-1, i-1, i-1)
   ),
   printf(fh, "~%"),
 
@@ -284,12 +292,12 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
      rotated back with the reciprocal triple of the frame of the node. */
   for i : 1 thru numNodes do (
     if isGr then
-      printf(fh, "  ~a_rot_to_global(wv_eqn, frame[~a].tau1, frame[~a].tau2, frame[~a].norm, fhat_local[~a], fhat[~a]); ~%", grPre, i-1, i-1, i-1, i-1, i-1)
+      printf(fh, "  ~a_rot_to_global(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, fhat_local[~a], fhat[~a]); ~%", rotPre, i-1, i-1, i-1, i-1, i-1)
     else (
       printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", nf),
       printf(fh, "    fhat_local[~a][i] *= lenr; ~%", i-1),
       printf(fh, "  } ~%"),
-      printf(fh, "  ~a_rot_to_global(wv_eqn, geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local[~a], fhat[~a]); ~%", pre, dir-1, dir-1, dir-1, i-1, i-1)
+      printf(fh, "  ~a_rot_to_global(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local[~a], fhat[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1)
     ),
     for k : 1 thru nf do (
       if cdim = 1 then

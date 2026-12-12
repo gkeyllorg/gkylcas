@@ -16,16 +16,18 @@ load(stringproc)$
 deco : "GKYL_CU_DH "$
 
 /* Return type and arguments of each kernel family. */
-grEulerSignatures : [
+grEulerSignatures(ultraRel) := [
   ["vol", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_node_geom *geom", "const double *prim",
-    "const double *fluid", "double* GKYL_RESTRICT out"]]],
-  ["positivity", ["int", ["double eps", "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_node_geom *geom",
+    "const struct gkyl_gr_node_geom *geom", "const double *prim", "const double *fluid",
+    "double* GKYL_RESTRICT out"]]],
+  ["positivity", ["int", ["double eps", "const struct gkyl_gr_node_geom *geom",
     "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
     "double* GKYL_RESTRICT fluid"]]],
-  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_gr_face_frame *frame",
-    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
-  ["limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn",
+  ["flux_surf", ["void", [if ultraRel then "const gkyl_gr_ultra_rel_euler_inp *par" else "const gkyl_gr_euler_inp *par",
+    "const struct gkyl_gr_face_frame *frame", "const double *fluid_l", "const double *fluid_r",
+    "double* GKYL_RESTRICT flux"]]],
+  ["limiter", ["void", ["double limiter_fac",
+    if ultraRel then "double gas_gamma" else "const struct sr_euler_eos *eos",
     "const struct gkyl_gr_face_frame *frame", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
 ]$
 
@@ -36,10 +38,13 @@ for ultraRel in [false, true] do block([fhH, prevCdim, k],
   printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
   printf(fhH, "#include <gkyl_gr_euler_source_priv.h> ~%"),
   printf(fhH, "#include <gkyl_gr_metric_point.h> ~%"),
-  printf(fhH, "#include <gkyl_wv_eqn.h> ~%"),
   printf(fhH, "#include <gkyl_wv_~a_priv.h> ~%", grEulerPrefix(ultraRel)),
   printf(fhH, "#include <gkyl_util.h> ~%"),
   printf(fhH, "EXTERN_C_BEG ~%"),
+  if ultraRel then
+    printf(fhH, "typedef struct { enum gkyl_wv_gr_ultra_rel_euler_rp rp_type; double gas_gamma; } gkyl_gr_ultra_rel_euler_inp; ~%")
+  else
+    printf(fhH, "typedef struct { enum gkyl_wv_gr_euler_rp rp_type; struct sr_euler_eos eos; } gkyl_gr_euler_inp; ~%"),
   printf(fhH, "~%"),
 
   /* One kernel file and one declaration per record; a blank line closes the block of each
@@ -57,7 +62,7 @@ for ultraRel in [false, true] do block([fhH, prevCdim, k],
     elseif (fam = "limiter") then calcGrEulerLimiter(dir, fh, name, cdim, basisFun, polyOrder, isUltraRel)
     else error("ms-fluid-gr-euler: unknown kernel family ", fam),
     close(fh),
-    sig : assoc(fam, grEulerSignatures),
+    sig : assoc(fam, grEulerSignatures(ultraRel)),
     printf(fhH, "~a~a ~a(~{~a~^, ~}); ~%", deco, sig[1], name, sig[2])
   ),
   printf(fhH, "~%"),

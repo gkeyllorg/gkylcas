@@ -7,10 +7,10 @@ load("util_maxima/out-scripts.mac")$
 load("vlasov/dg_fluid/char-limiter.mac")$
 fpprec : 24$
 
-/* isIso = false: Euler, [rho, rho ux, rho uy, rho uz, energy], with the Roe waves of the Euler
-   wave equation at the cell average. isIso = true: isothermal Euler, [rho, rho ux, rho uy, rho uz],
-   with the waves of the isothermal flux Jacobian at the cell average (the Roe waves of the
-   isothermal wave equation for equal left and right states, whose solvers are not inlined).
+/* isIso = false: Euler, [rho, rho ux, rho uy, rho uz, energy], with the eigenvectors of the Roe
+   waves of gkyl_euler_frame.h at the cell average. isIso = true: isothermal Euler,
+   [rho, rho ux, rho uy, rho uz], with those of the isothermal flux Jacobian at the cell average
+   (the Roe waves of gkyl_iso_euler_frame.h for equal left and right states).
    amplitudes: [sound wave u - a, sound wave u + a, middle wave]. The middle wave (eigenvalue u)
    is limited through the amplitudes of eigenvectors of u: the entropy wave, the density change at
    fixed pressure and velocity, [1, u, v, w, q^2/2] (Euler only), and the two shear waves, rho
@@ -34,18 +34,21 @@ eulerLimiterSystem(isIso) := block([numEq, recompT],
     "AM[0]*evec_m[3] + (AM[2]*w + AM[4]) + AM[1]*evec_p[3]",
     "AM[0]*evec_m[4] + (0.5*AM[2]*q2 + AM[3]*v + AM[4]*w) + AM[1]*evec_p[4]"],
   [
-    "include" = if isIso then ["gkyl_iso_euler_kernels.h", "gkyl_wv_iso_euler_priv.h"] else ["gkyl_euler_kernels.h"],
+    "include" = if isIso then ["gkyl_iso_euler_kernels.h"] else ["gkyl_euler_kernels.h"],
     "arr" = "fluid",
     "doc" = if isIso then "fluid_l/c/r: [rho, rho ux, rho uy, rho uz], Fluid input state vector in left/center/right cells."
             else "fluid_l/c/r: [rho, rho ux, rho uy, rho uz, energy], Fluid input state vector in left/center/right cells.",
     "flds" = makelist(["rho", "rhoux", "rhouy", "rhouz", "energy"][k], k, 1, numEq),
-    "rot" = if isIso then "iso_euler_rot_to_local" else "rot_to_local",
+    "eqnDecl" = if isIso then "double vt" else "double gas_gamma",
+    "eqnDoc" = if isIso then "vt:                     Thermal speed."
+               else "gas_gamma:              Adiabatic index.",
+    "rotCall" = buildq([frameHd : if isIso then "gkyl_iso_euler_frame" else "gkyl_euler_frame"],
+      lambda([vin, vout], sconcat(frameHd, "_rot_to_local(tau1, tau2, norm, ", vin, ", ", vout, "); "))),
     "vecs" = [1],
     "numAmp" = if isIso then 4 else 5,
     "setup" = if isIso then lambda([], [
       "// Flux Jacobian of the isothermal equations at the cell average: the sound waves (u -+ vt),",
       "// by their amplitudes, and the shear wave (u), by its components.",
-      "const double vt = container_of(wv_eqn, struct wv_iso_euler, eqn)->vt; ",
       "const double rrho = 1.0/q_c_local[0]; ",
       "const double rvt = 1.0/vt; ",
       "const double u = q_c_local[1]*rrho; ",
@@ -57,7 +60,7 @@ eulerLimiterSystem(isIso) := block([numEq, recompT],
       "// Flux Jacobian of the Euler equations at the cell average (the Roe average of two equal",
       "// states): the sound waves (u -+ a) and the middle wave (u), by the amplitudes of its",
       "// entropy wave and its two shear waves.",
-      "const double g1 = container_of(wv_eqn, struct wv_euler, eqn)->gas_gamma - 1.0; ",
+      "const double g1 = gas_gamma - 1.0; ",
       "const double rrho = 1.0/q_c_local[0]; ",
       "const double u = q_c_local[1]*rrho; ",
       "const double v = q_c_local[2]*rrho; ",

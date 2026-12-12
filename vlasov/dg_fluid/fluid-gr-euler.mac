@@ -25,7 +25,7 @@ load("vlasov/dg_fluid/fluid-sr-euler.mac")$
    of the kernels gkyl_<prefix>_kernels.h. */
 grEulerPrefix(isUltraRel) := if isUltraRel then "gr_ultra_rel_euler" else "gr_euler"$
 
-/* Volume term: gr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, wv_eqn, geom, prim, fluid, out)
+/* Volume term: gr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, geom, prim, fluid, out)
    (gr_ultra_rel_euler_vol... for the ultra-relativistic gas). prim holds the primitive variables
    at the 2^cdim interior Gauss-Legendre nodes in the node order of gkyl_dg_conf_nodal, in blocks
    [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], and geom the geometry of the same nodes. */
@@ -45,13 +45,12 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   NN : length(nodes),
 
   printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
-  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, const struct gkyl_wv_eqn *wv_eqn, ~%", funcNm),
+  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
   printf(fh, "  const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
   printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
   printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal~%"),
   printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
-  printf(fh, "  // wv_eqn:    Wave equation object of the system.~%"),
   printf(fh, "  // geom:      Metric, its gradient and an orthonormal frame at the ~a interior Gauss-Legendre~%", NN),
   printf(fh, "  //            nodes (node order of gkyl_dg_conf_nodal).~%"),
   printf(fh, "  // prim:      Primitive variables at the same nodes, in blocks~%"),
@@ -134,7 +133,7 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
 )$
 
 /* Positivity limiter:
-   fluid_vars_gr_positivity_<c>x_ser_p1(eps, wv_eqn, geom, frame_lo, frame_up, fluid)
+   fluid_vars_gr_positivity_<c>x_ser_p1(eps, geom, frame_lo, frame_up, fluid)
    (fluid_vars_gr_ultra_rel_positivity... for the ultra-relativistic gas). The points are the
    2^cdim interior Gauss-Legendre nodes (frames of geom) and the 2^(cdim-1) surface
    Gauss-Legendre nodes of each of the 2 cdim faces (frames frame_lo[d] of the lower and
@@ -179,14 +178,13 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
   NP : length(pts),
 
   printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
-  printf(fh, "GKYL_CU_DH int ~a(double eps, const struct gkyl_wv_eqn *wv_eqn, const struct gkyl_gr_node_geom *geom, ~%", funcNm),
+  printf(fh, "GKYL_CU_DH int ~a(double eps, const struct gkyl_gr_node_geom *geom, ~%", funcNm),
   printf(fh, "  const struct gkyl_gr_face_frame *const *frame_lo, const struct gkyl_gr_face_frame *const *frame_up, ~%"),
   printf(fh, "  double* GKYL_RESTRICT fluid) ~%{ ~%"),
   if isUltraRel then
     printf(fh, "  // eps:      Relative floor: q = E - |S| at a point is kept above eps times its cell value. ~%")
   else
     printf(fh, "  // eps:      Relative floor: D and q at a point are kept above eps times their cell values. ~%"),
-  printf(fh, "  // wv_eqn:   Wave equation object of the system. ~%"),
   printf(fh, "  // geom:     Geometry of the ~a interior Gauss-Legendre nodes (node order of gkyl_dg_conf_nodal). ~%", NN),
   printf(fh, "  // frame_lo: [d] Frames of the ~a surface Gauss-Legendre nodes of the lower face of direction d. ~%", NF),
   printf(fh, "  // frame_up: [d] Frames of the ~a surface Gauss-Legendre nodes of the upper face of direction d. ~%", NF),
@@ -222,7 +220,7 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
   printf(fh, "  double avg_local[~a][~a], q_avg[~a]; ~%", NP, nf, NP),
   printf(fh, "  int is_adm = 1; ~%"),
   printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NP),
-  printf(fh, "    ~a_rot_to_local(wv_eqn, fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); ~%", flat),
+  printf(fh, "    ~a_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); ~%", pre),
   printf(fh, "    q_avg[k] = ~a_q(avg_local[k]); ~%", flat),
   printf(fh, "    is_adm = is_adm && q_avg[k] > 0.0; ~%"),
   printf(fh, "  } ~%"),
@@ -268,7 +266,7 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
   printf(fh, "    const double *avg_k = avg_local[k]; ~%"),
   printf(fh, "    const double q_min = eps*q_avg[k]; ~%"),
   printf(fh, "    double pt_local[~a]; ~%", nf),
-  printf(fh, "    ~a_rot_to_local(wv_eqn, fr[k]->tau1, fr[k]->tau2, fr[k]->norm, pt[k], pt_local); ~%", flat),
+  printf(fh, "    ~a_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, pt[k], pt_local); ~%", pre),
   printf(fh, "    const double q_k = ~a_q(pt_local); ~%", flat),
   printf(fh, "    if (q_k < q_min) { ~%"),
   printf(fh, "      const double t0 = (q_avg[k] - q_min)/(q_avg[k] - q_k); ~%"),

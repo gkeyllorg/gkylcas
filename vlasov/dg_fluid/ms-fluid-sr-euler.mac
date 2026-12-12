@@ -21,11 +21,13 @@ srEulerSignatures(ultraRel) := [
     if ultraRel then ["double gas_gamma"] else [],
     ["const double *prim", "const double *fluid", "double* GKYL_RESTRICT out"])]],
   ["positivity", ["int", ["double eps", "double* GKYL_RESTRICT fluid"]]],
-  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
-    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
+  ["flux_surf", ["void", [if ultraRel then "const gkyl_sr_ultra_rel_euler_inp *par" else "const gkyl_sr_euler_inp *par",
+    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+    "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
     "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
-  ["limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn",
+  ["limiter", ["void", ["double limiter_fac",
+    if ultraRel then "double gas_gamma" else "const struct sr_euler_eos *eos",
     "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
 ]$
 
@@ -35,10 +37,13 @@ for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
   printf(fhH, "#include <math.h> ~%"),
   printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
   printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
-  printf(fhH, "#include <gkyl_wv_eqn.h> ~%"),
   printf(fhH, "#include <gkyl_wv_~a_priv.h> ~%", srEulerPrefix(ultraRel)),
   printf(fhH, "#include <gkyl_util.h> ~%"),
   printf(fhH, "EXTERN_C_BEG ~%"),
+  if ultraRel then
+    printf(fhH, "typedef struct { enum gkyl_wv_sr_ultra_rel_euler_rp rp_type; double gas_gamma; } gkyl_sr_ultra_rel_euler_inp; ~%")
+  else
+    printf(fhH, "typedef struct { enum gkyl_wv_sr_euler_rp rp_type; struct sr_euler_eos eos; } gkyl_sr_euler_inp; ~%"),
   printf(fhH, "~%"),
   if not ultraRel then (
     printf(fhH, "// Largest |lambda| along direction d of a state with velocity component v_d, |v|^2 = v2 and ~%"),

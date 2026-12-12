@@ -6,24 +6,25 @@
 load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load("util_maxima/kernel-declarations.mac")$
 
-/* Return type and arguments of each kernel family; the volume term reads the
-   adiabatic index (Euler) or the thermal speed (isothermal Euler). */
+/* Return type and arguments of each kernel family; the volume, wall-flux and limiter terms read
+   the adiabatic index (Euler) or the thermal speed (isothermal Euler), the interface flux also the
+   Riemann solver. */
 fluidSignatures(iso) := [
   ["vol", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
     if iso then "double vt" else "double gas_gamma", "const double *u", "const double *p", "const double *fluid",
     "double* GKYL_RESTRICT out"]]],
-  ["flux_surf", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
+  ["flux_surf", ["void", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par", "const struct gkyl_wave_cell_geom *geom",
     "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
     "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
-  ["wall_flux", ["void", ["const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
+  ["wall_flux", ["void", [if iso then "double vt" else "double gas_gamma", "const struct gkyl_wave_cell_geom *geom",
     "const int edge", "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
   ["integrated", ["void", ["const double *fluid", "const double* u_i", "const double* p_ij",
     "double* GKYL_RESTRICT int_fluid_vars"]]],
   ["source", ["void", ["const double* app_accel", "const double* fluid", "double* GKYL_RESTRICT out"]]],
   ["em_source", ["double", ["const double* qmem", "const double* omega_p_sq", "const double* fluid",
     "double* GKYL_RESTRICT out"]]],
-  ["limiter", ["void", ["double limiter_fac", "const struct gkyl_wv_eqn *wv_eqn", "const struct gkyl_wave_cell_geom *geom",
+  ["limiter", ["void", ["double limiter_fac", if iso then "double vt" else "double gas_gamma", "const struct gkyl_wave_cell_geom *geom",
     "double *fluid_l", "double *fluid_c", "double *fluid_r"]]],
   ["positivity", ["int", ["double eps", "double* GKYL_RESTRICT fluid"]]]
 ]$
@@ -35,11 +36,11 @@ fh : openw("~/max-out/gkyl_euler_kernels.h")$
 
 printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
+printf(fh, "#include <gkyl_euler_frame.h> ~%")$
 printf(fh, "#include <gkyl_wave_geom.h> ~%")$
-printf(fh, "#include <gkyl_wv_eqn.h> ~%")$
-printf(fh, "#include <gkyl_wv_euler_priv.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
+printf(fh, "typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; } gkyl_euler_inp; ~%")$
 printf(fh, "~%")$
 /* Flux of an absorbing wall: the half-range moments of the local Maxwellian (the particles that
    move toward the wall, none coming back). The normal translational degree of freedom is
@@ -89,45 +90,11 @@ close(fh)$
 fh : openw("~/max-out/gkyl_iso_euler_kernels.h")$
 printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
+printf(fh, "#include <gkyl_iso_euler_frame.h> ~%")$
 printf(fh, "#include <gkyl_wave_geom.h> ~%")$
-printf(fh, "#include <gkyl_wv_eqn.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
-printf(fh, "~%")$
-/* Rotations and flux of the isothermal Euler equations for the kernels (the ones of the wave
-   equation object, moments/zero/wv_iso_euler.c, are not inlined). */
-printf(fh, "// Rotate the state [rho, rho ux, rho uy, rho uz] to the frame of an interface (normal, tangents). ~%")$
-printf(fh, "GKYL_CU_DH static inline void ~%")$
-printf(fh, "iso_euler_rot_to_local(const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, ~%")$
-printf(fh, "  const double *norm, const double *GKYL_RESTRICT qglobal, double *GKYL_RESTRICT qlocal) ~%")$
-printf(fh, "{ ~%")$
-printf(fh, "  qlocal[0] = qglobal[0]; ~%")$
-printf(fh, "  qlocal[1] = qglobal[1]*norm[0] + qglobal[2]*norm[1] + qglobal[3]*norm[2]; ~%")$
-printf(fh, "  qlocal[2] = qglobal[1]*tau1[0] + qglobal[2]*tau1[1] + qglobal[3]*tau1[2]; ~%")$
-printf(fh, "  qlocal[3] = qglobal[1]*tau2[0] + qglobal[2]*tau2[1] + qglobal[3]*tau2[2]; ~%")$
-printf(fh, "} ~%")$
-printf(fh, "~%")$
-printf(fh, "// Rotate the state back to the global frame. ~%")$
-printf(fh, "GKYL_CU_DH static inline void ~%")$
-printf(fh, "iso_euler_rot_to_global(const struct gkyl_wv_eqn *eqn, const double *tau1, const double *tau2, ~%")$
-printf(fh, "  const double *norm, const double *GKYL_RESTRICT qlocal, double *GKYL_RESTRICT qglobal) ~%")$
-printf(fh, "{ ~%")$
-printf(fh, "  qglobal[0] = qlocal[0]; ~%")$
-printf(fh, "  qglobal[1] = qlocal[1]*norm[0] + qlocal[2]*tau1[0] + qlocal[3]*tau2[0]; ~%")$
-printf(fh, "  qglobal[2] = qlocal[1]*norm[1] + qlocal[2]*tau1[1] + qlocal[3]*tau2[1]; ~%")$
-printf(fh, "  qglobal[3] = qlocal[1]*norm[2] + qlocal[2]*tau1[2] + qlocal[3]*tau2[2]; ~%")$
-printf(fh, "} ~%")$
-printf(fh, "~%")$
-printf(fh, "// Flux along the normal of the state in the frame of the interface. ~%")$
-printf(fh, "GKYL_CU_DH static inline void ~%")$
-printf(fh, "iso_euler_flux(double vt, const double *q, double *flux) ~%")$
-printf(fh, "{ ~%")$
-printf(fh, "  const double u = q[1]/q[0]; ~%")$
-printf(fh, "  flux[0] = q[1]; ~%")$
-printf(fh, "  flux[1] = q[1]*u + q[0]*vt*vt; ~%")$
-printf(fh, "  flux[2] = q[2]*u; ~%")$
-printf(fh, "  flux[3] = q[3]*u; ~%")$
-printf(fh, "} ~%")$
+printf(fh, "typedef struct { enum gkyl_wv_iso_euler_rp rp_type; double vt; } gkyl_iso_euler_inp; ~%")$
 printf(fh, "~%")$
 /* Flux of an absorbing wall: the half-range moments of the local Maxwellian at the thermal
    speed vt (see euler_wall_flux in gkyl_euler_kernels.h). */

@@ -24,20 +24,19 @@
      "arr": the name of the state arrays (<arr>_l, <arr>_c, <arr>_r);
      "doc": the comment that describes the state;
      "flds": the names of the components;
-     "rot": the rotation to the local frame (a function of wv_eqn, tau1, tau2, norm, in, out);
+     "eqnDecl": the declaration of the equation argument (the parameters of the decomposition);
+     "eqnDoc": its comment;
+     "rotCall": lambda([vin, vout]): the C statement that writes the local components of the
+       vector vin to vout (the triple is norm, tau1, tau2);
      "vecs": the first component (0-based) of each 3-vector, rotated with norm, tau1 and tau2;
      "numAmp": the number of amplitudes;
      "setup": lambda([]): C lines of the quantities of the decomposition, from the local cell
-       average q_c_local and wv_eqn;
+       average q_c_local and the equation argument;
      "amp": lambda([tg, vc]): C lines that declare the array tg[numAmp] of the amplitudes of the
        local vector vc;
      "recomp": lambda([am]): the local components (C expressions) of the eigenvectors times the
        amplitudes am.
-   Optional keys, for an equation argument other than the wave equation object:
-     "eqnDecl": the declaration of the equation argument (default the struct gkyl_wv_eqn wv_eqn);
-     "eqnDoc": its comment;
-     "rotCall": lambda([vin, vout]): the C statement that writes the local components of the
-       vector vin to vout (default the call of "rot" with wv_eqn and the triple);
+   Optional keys:
      "recompLines": lambda([am, out]): C lines that declare the array out[numEq] of the local
        components of the eigenvectors times the amplitudes am (default the components of "recomp").
    Optional keys, for a frame other than the triple of the face in flat space:
@@ -53,7 +52,7 @@
 charLimHiFac : 2.0$
 
 calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
-  [varsC, bC, NC, flds, numEq, arr, rot, vecs, numAmp, setupLines, ampLines, recomp, eqnDecl,
+  [varsC, bC, NC, flds, numEq, arr, vecs, numAmp, setupLines, ampLines, recomp, eqnDecl,
    eqnDoc, rotCall, recompLines, geomDecl, geomDoc, frameLines, back, hiIdx, pureIdx, mixIdx,
    rotBack, line, s, k, m],
 
@@ -64,17 +63,14 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   flds : assoc("flds", sys),
   numEq : length(flds),
   arr : assoc("arr", sys),
-  rot : assoc("rot", sys),
   vecs : assoc("vecs", sys),
   numAmp : assoc("numAmp", sys),
   setupLines : assoc("setup", sys),
   ampLines : assoc("amp", sys),
   recomp : assoc("recomp", sys),
-  eqnDecl : assoc("eqnDecl", sys, "const struct gkyl_wv_eqn *wv_eqn"),
-  eqnDoc : assoc("eqnDoc", sys,
-    "wv_eqn:                 Wave equation for computing waves for limiting characteristics."),
-  rotCall : assoc("rotCall", sys, buildq([rot], lambda([vin, vout],
-    sconcat(rot, "(wv_eqn, tau1, tau2, norm, ", vin, ", ", vout, "); ")))),
+  eqnDecl : assoc("eqnDecl", sys),
+  eqnDoc : assoc("eqnDoc", sys),
+  rotCall : assoc("rotCall", sys),
   recompLines : assoc("recompLines", sys, buildq([recomp, numEq], lambda([am, out],
     [sconcat("const double ", out, "[", numEq, "] = {", simplode(recomp(am), ", "), "}; ")]))),
   geomDecl : assoc("geomDecl", sys, "const struct gkyl_wave_cell_geom *geom"),
