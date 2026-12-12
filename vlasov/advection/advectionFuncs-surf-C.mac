@@ -10,7 +10,7 @@
      f_l at u > 0 and f_r at u < 0 with one program flow. The point values are then converted
      to an expansion on the surface basis (in 1x the interface is a point). It returns the CFL
      rate of the interface, (2p+1) max |u| / dx over the quadrature points. The updater that
-     loops over the faces (gkyl_dg_fluid_conf_flux_surf) calls it once per interface and stores
+     loops over the faces (gkyl_dg_conf_flux_surf) calls it once per interface and stores
      the result.
    - advection_surf: the surface increments of a cell from the stored fluxes of its lower and its
      upper face.

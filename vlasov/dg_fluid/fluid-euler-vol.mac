@@ -1,5 +1,5 @@
 /* This script generates the kernels for the volume terms of Euler's equations. The CFL rate is
-   that of the faces (gkyl_dg_fluid_conf_flux_surf); the volume kernels return none. */
+   that of the faces (gkyl_dg_conf_flux_surf); the volume kernels return none. */
 
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$

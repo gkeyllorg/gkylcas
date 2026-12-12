@@ -14,7 +14,7 @@
      face (face_stride 0). The evolved fields carry the position-map
      Jacobian; the Jacobians transverse to the face are continuous across it. The kernel returns
      the CFL rate of the face, (2p+1) smax max(1/J_l, 1/J_r)/dx, with smax the largest wave speed
-     of the nodes. The updater that loops over the faces (gkyl_dg_maxwell_conf_flux_surf) calls it
+     of the nodes. The updater that loops over the faces (gkyl_dg_conf_flux_surf) calls it
      once per interface and stores the result, and calls it with the exterior state of a flux
      boundary condition on a boundary face.
    - maxwell_mapped_flux_surf: the numerical flux of one interface of a grid mapped by mapc2p, as

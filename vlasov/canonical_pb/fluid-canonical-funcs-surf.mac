@@ -16,7 +16,7 @@
      is continuous across the interface and stored on the lower face of each cell) and its sign
      at the quadrature points. It returns the CFL rate of the interface, (2p+1)|alpha| / dx with
      the face average of alpha_surf. The updater that loops over the faces
-     (gkyl_dg_fluid_conf_flux_surf) calls it once per interface and stores the result.
+     (gkyl_dg_conf_flux_surf) calls it once per interface and stores the result.
    - canonical_pb[_two_fluid]_surf: the surface increments of a cell from the stored fluxes of
      its lower and its upper face.
 */

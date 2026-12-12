@@ -12,7 +12,7 @@
    face of the boundary cell, from its values at the polyOrder+1 Gauss-Legendre points per
    surface direction (the quadrature points of the surface kernels), in the layout of
    euler_flux_surf (fluid-euler-surf.mac). The updater that loops over the faces
-   (gkyl_dg_fluid_conf_flux_surf) stores it as the flux of the wall face, so the surface kernel of
+   (gkyl_dg_conf_flux_surf) stores it as the flux of the wall face, so the surface kernel of
    the boundary cell (euler_surf) needs no boundary version, and the wall losses of the species
    are the integral of the stored flux. The kernel returns the CFL rate of the wall face,
    (2p+1) s_max / (J dx), with s_max the largest over the quadrature points of the

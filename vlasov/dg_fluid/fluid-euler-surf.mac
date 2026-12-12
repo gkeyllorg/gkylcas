@@ -11,7 +11,7 @@
      the surface basis (in 1x the interface is a point). It returns the CFL rate of the
      interface, (2p+1) max(1/J_l, 1/J_r) lenr s_max / dx, with s_max the largest absolute speed of
      the solver over the quadrature points and J_l, J_r the position-map Jacobians of the two
-     cells. The updater that loops over the faces (gkyl_dg_fluid_conf_flux_surf) calls it once
+     cells. The updater that loops over the faces (gkyl_dg_conf_flux_surf) calls it once
      per interface and stores the result; a face with a flux boundary condition stores the flux
      of that condition instead (the absorbing wall: euler_wall_flux, fluid-euler-wall-flux.mac,
      with the same layout).
