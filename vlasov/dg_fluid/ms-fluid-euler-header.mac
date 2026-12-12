@@ -42,37 +42,6 @@ printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; } gkyl_euler_inp; ~%")$
 printf(fh, "~%")$
-/* Flux of an absorbing wall: the half-range moments of the local Maxwellian (the particles that
-   move toward the wall, none coming back). The normal translational degree of freedom is
-   kinetic; the rest of the internal energy, T/(gas_gamma - 1) - T/2 per particle, is carried at its
-   mean, so the flux is F(q) for a supersonic flow toward the wall at every gas_gamma. */
-printf(fh, "// Flux through an absorbing wall of the state q = [rho, rho un, rho ut1, rho ut2, E] in the frame ~%")$
-printf(fh, "// of the face: that of the particles of the Maxwellian with the density, flow and temperature ~%")$
-printf(fh, "// T/m = p/rho of q that move toward the wall (none come back). The normal translational degree ~%")$
-printf(fh, "// of freedom is kinetic (half-range moments of the Maxwellian); the rest of the internal energy, ~%")$
-printf(fh, "// T (1/(gas_gamma - 1) - 1/2) per particle, is carried at its mean. sgn = +1 if the wall is on ~%")$
-printf(fh, "// the side the normal points to, -1 if on the other side; the flux is along the normal. ~%")$
-printf(fh, "GKYL_CU_DH static inline void ~%")$
-printf(fh, "euler_wall_flux(double gas_gamma, double sgn, const double *q, double *flux) ~%")$
-printf(fh, "{ ~%")$
-printf(fh, "  const double rho = q[0]; ~%")$
-printf(fh, "  const double un = sgn*q[1]/rho, ut1 = q[2]/rho, ut2 = q[3]/rho; // un: toward the wall ~%")$
-printf(fh, "  const double vtsq = (gas_gamma - 1.0)*(q[4] - 0.5*(q[1]*q[1] + q[2]*q[2] + q[3]*q[3])/rho)/rho; ~%")$
-printf(fh, "  const double vt = sqrt(vtsq); ~%")$
-printf(fh, "  const double s = 0.7071067811865476*un/vt; ~%")$
-printf(fh, "  const double hf = 0.5*erfc(-s); // fraction of the particles moving toward the wall ~%")$
-printf(fh, "  const double ex = 0.3989422804014327*vt*exp(-s*s); ~%")$
-printf(fh, "  // half-range moments of the normal velocity per unit mass density ~%")$
-printf(fh, "  const double m1 = un*hf + ex; ~%")$
-printf(fh, "  const double m2 = (un*un + vtsq)*hf + un*ex; ~%")$
-printf(fh, "  const double m3 = un*(un*un + 3.0*vtsq)*hf + (un*un + 2.0*vtsq)*ex; ~%")$
-printf(fh, "  flux[0] = sgn*rho*m1; ~%")$
-printf(fh, "  flux[1] = rho*m2; ~%")$
-printf(fh, "  flux[2] = ut1*flux[0]; ~%")$
-printf(fh, "  flux[3] = ut2*flux[0]; ~%")$
-printf(fh, "  flux[4] = sgn*0.5*rho*m3 + flux[0]*(0.5*(ut1*ut1 + ut2*ut2) + vtsq*(1.0/(gas_gamma - 1.0) - 0.5)); ~%")$
-printf(fh, "} ~%")$
-printf(fh, "~%")$
 
 for kl in [["Volume terms (dg_fluid/ms-fluid-euler-vol.mac).", eulerVolKernels(false)],
            ["Surface terms: interface flux and surface increments (dg_fluid/ms-fluid-euler-surf.mac).", eulerSurfKernels(false)],
@@ -95,29 +64,6 @@ printf(fh, "#include <gkyl_wave_geom.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "typedef struct { enum gkyl_wv_iso_euler_rp rp_type; double vt; } gkyl_iso_euler_inp; ~%")$
-printf(fh, "~%")$
-/* Flux of an absorbing wall: the half-range moments of the local Maxwellian at the thermal
-   speed vt (see euler_wall_flux in gkyl_euler_kernels.h). */
-printf(fh, "// Flux through an absorbing wall of the state q = [rho, rho un, rho ut1, rho ut2] in the frame of ~%")$
-printf(fh, "// the face: that of the particles of the Maxwellian with the density and flow of q and the ~%")$
-printf(fh, "// thermal speed vt that move toward the wall (none come back). sgn = +1 if the wall is on the ~%")$
-printf(fh, "// side the normal points to, -1 if on the other side; the flux is along the normal. ~%")$
-printf(fh, "GKYL_CU_DH static inline void ~%")$
-printf(fh, "iso_euler_wall_flux(double vt, double sgn, const double *q, double *flux) ~%")$
-printf(fh, "{ ~%")$
-printf(fh, "  const double rho = q[0]; ~%")$
-printf(fh, "  const double un = sgn*q[1]/rho; // toward the wall ~%")$
-printf(fh, "  const double s = 0.7071067811865476*un/vt; ~%")$
-printf(fh, "  const double hf = 0.5*erfc(-s); // fraction of the particles moving toward the wall ~%")$
-printf(fh, "  const double ex = 0.3989422804014327*vt*exp(-s*s); ~%")$
-printf(fh, "  // half-range moments of the normal velocity per unit mass density ~%")$
-printf(fh, "  const double m1 = un*hf + ex; ~%")$
-printf(fh, "  const double m2 = (un*un + vt*vt)*hf + un*ex; ~%")$
-printf(fh, "  flux[0] = sgn*rho*m1; ~%")$
-printf(fh, "  flux[1] = rho*m2; ~%")$
-printf(fh, "  flux[2] = q[2]/rho*flux[0]; ~%")$
-printf(fh, "  flux[3] = q[3]/rho*flux[0]; ~%")$
-printf(fh, "} ~%")$
 printf(fh, "~%")$
 
 for kl in [["Volume terms (dg_fluid/ms-fluid-iso-euler.mac).", eulerVolKernels(true)],

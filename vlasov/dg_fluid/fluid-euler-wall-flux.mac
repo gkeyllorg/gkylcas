@@ -4,9 +4,9 @@
    An absorbing wall takes every particle that reaches it and returns none. Its flux is that of
    the particles of the local Maxwellian (the density, flow and temperature of the fluid in the
    cell next to the wall) that move toward the wall: the half-range moments of the Maxwellian
-   (euler_wall_flux and iso_euler_wall_flux of the kernel headers). It is a function of the
-   state of the boundary cell alone and reads no ghost cell, as the kinetic flux of a PKPM or a
-   kinetic species against the empty ghost cells of an absorbing wall.
+   (gkyl_euler_frame_split_flux and gkyl_iso_euler_frame_split_flux toward the wall). It is a
+   function of the state of the boundary cell alone and reads no ghost cell, as the kinetic flux
+   of a PKPM or a kinetic species against the empty ghost cells of an absorbing wall.
 
    One kernel per direction, euler_wall_flux: the surface expansion of the wall flux on the wall
    face of the boundary cell, from its values at the polyOrder+1 Gauss-Legendre points per
@@ -45,7 +45,7 @@ calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
   numEq : if isIso then 4 else 5,
   frameHd : if isIso then "gkyl_iso_euler_frame" else "gkyl_euler_frame",
   param : if isIso then "vt" else "gas_gamma",
-  wallFn : if isIso then "iso_euler_wall_flux" else "euler_wall_flux",
+  wallFn : sconcat(frameHd, "_split_flux"),
 
   kill(varsC, bC),
   [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
