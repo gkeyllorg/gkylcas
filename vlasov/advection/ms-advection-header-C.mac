@@ -28,9 +28,9 @@ maxCdim      : [maxCdim_Ser, maxCdim_Tensor]$
 
 printPrototype(deco, ci, vi, bStr, pi) := block([si],
 
-  printf(fh, "~adouble advection_vol_~ax_~a_p~a(const double *w, const double *dxv, const double *u, const double *f, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
+  printf(fh, "~avoid advection_vol_~ax_~a_p~a(const double *w, const double *dxv, const double *u, const double *f, double* GKYL_RESTRICT out); ~%", deco, ci, bStr, pi),
   for si : 1 thru ci do (
-    printf(fh, "~avoid advection_flux_surf~a_~ax_~a_p~a(const double *u_l, const double *u_r, const double *f_l, const double *f_r, double* GKYL_RESTRICT flux); ~%", deco, cvars[si], ci, bStr, pi),
+    printf(fh, "~adouble advection_flux_surf~a_~ax_~a_p~a(const double *dx, const double *u_l, const double *u_r, const double *f_l, const double *f_r, double* GKYL_RESTRICT flux); ~%", deco, cvars[si], ci, bStr, pi),
     printf(fh, "~adouble advection_surf~a_~ax_~a_p~a(const double *w, const double *dxv, const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out); ~%", deco, cvars[si], ci, bStr, pi)
   ),
 

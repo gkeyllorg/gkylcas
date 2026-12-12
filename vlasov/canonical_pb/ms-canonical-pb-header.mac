@@ -8,27 +8,27 @@
 load("vlasov/canonical_pb/canonical-pb-kernel-lists.mac")$
 load("util_maxima/kernel-declarations.mac")$
 
-/* Return type and arguments of each kernel family. */
-fluidFluxSurfArgs : ["const double *alpha_surf", "const double *sgn_alpha_surf", "const int *const_sgn_alpha",
+/* Return type and arguments of each kernel family. The interface flux returns the CFL rate of
+   its face. */
+fluidFluxSurfArgs : ["const double *dx", "const double *alpha_surf", "const double *sgn_alpha_surf", "const int *const_sgn_alpha",
   "const double *fl", "const double *fc", "double* GKYL_RESTRICT flux"]$
-fluidSurfArgs : ["const double *w", "const double *dxv", "const double *alpha_surf_l", "const double *alpha_surf_r",
-  "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]$
+fluidSurfArgs : ["const double *w", "const double *dxv", "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]$
 fluidVolArgs : ["const double *w", "const double *dxv", "const double *phi", "const double *fin", "double* GKYL_RESTRICT out"]$
 fluidSourceArgs : ["const double *dxv", "double alpha", "const double *phi", "const double *n0",
   "const double *adiabatic_coupling_phi_n", "double* GKYL_RESTRICT out"]$
 fluidAlphaArgs : ["const double *w", "const double *dxv", "const double *phi", "double* GKYL_RESTRICT alpha_surf",
   "double* GKYL_RESTRICT sgn_alpha_surf"]$
 canonicalPbSignatures : [
-  ["vol", ["double", fluidVolArgs]],
-  ["two_fluid_vol", ["double", fluidVolArgs]],
+  ["vol", ["void", fluidVolArgs]],
+  ["two_fluid_vol", ["void", fluidVolArgs]],
   ["hasegawa_mima_source", ["void", fluidSourceArgs]],
   ["hasegawa_wakatani_source", ["void", fluidSourceArgs]],
   ["subtract_zonal", ["void", ["const double *phi_zonal", "const double *n_zonal",
     "double* GKYL_RESTRICT adiabatic_coupling_phi_n"]]],
   ["alpha_surf", ["int", fluidAlphaArgs]],
   ["alpha_edge_surf", ["int", fluidAlphaArgs]],
-  ["flux_surf", ["void", fluidFluxSurfArgs]],
-  ["two_fluid_flux_surf", ["void", fluidFluxSurfArgs]],
+  ["flux_surf", ["double", fluidFluxSurfArgs]],
+  ["two_fluid_flux_surf", ["double", fluidFluxSurfArgs]],
   ["surf", ["double", fluidSurfArgs]],
   ["two_fluid_surf", ["double", fluidSurfArgs]],
   ["m1i_contra_to_cov", ["void", ["const double *h_ij", "const double *v_j", "const double *nv_i",

@@ -8,10 +8,13 @@
      interface the states of the two cells are evaluated, rotated to the frame of the interface,
      and passed to the solver par->rp_type (Euler: Roe, HLLC, Lax, HLL; isothermal Euler: Lax,
      Roe); the flux is F(q_l) + amdq, with amdq the left-going fluctuation. The point values of the flux are then converted to an expansion on
-     the surface basis (in 1x the interface is a point). The updater that loops over the faces
-     (gkyl_dg_fluid_conf_flux_surf) calls it once per interface and stores the result; a face
-     with a flux boundary condition stores the flux of that condition instead (the absorbing
-     wall: euler_wall_flux, fluid-euler-wall-flux.mac, with the same layout).
+     the surface basis (in 1x the interface is a point). It returns the CFL rate of the
+     interface, (2p+1) max(1/J_l, 1/J_r) lenr s_max / dx, with s_max the largest absolute speed of
+     the solver over the quadrature points and J_l, J_r the position-map Jacobians of the two
+     cells. The updater that loops over the faces (gkyl_dg_fluid_conf_flux_surf) calls it once
+     per interface and stores the result; a face with a flux boundary condition stores the flux
+     of that condition instead (the absorbing wall: euler_wall_flux, fluid-euler-wall-flux.mac,
+     with the same layout).
    - euler_surf: the surface increments of a cell from the stored fluxes of its lower and its
      upper face.
 
@@ -64,9 +67,13 @@ calcEulerFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
   NSurf : length(bSurf),
   basisStr : sconcat(basisFun, "_", cdim, "x", "_p", polyOrder),
 
-  printf(fh, "GKYL_CU_DH void ~a~a_~ax_~a_p~a(const ~a *par, const struct gkyl_wave_cell_geom *geom,
+  printf(fh, "GKYL_CU_DH double ~a~a_~ax_~a_p~a(const ~a *par, const double *dx,
+    const double *jacob_pos_l, const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom,
     const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%", funcNm, cvars[dir], cdim, basisFun, polyOrder, parType),
   printf(fh, "  // par:        Riemann solver and ~a.~%", if isIso then "thermal speed" else "adiabatic index"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printf(fh, "  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right~%"),
+  printf(fh, "  //             of the interface (cdim blocks of ~a equal entries).~%", polyOrder+1),
   printf(fh, "  // geom:       Geometry of the interface (the lower face of the right cell).~%"),
   if isIso then
     printf(fh, "  // fluid_l/r:  [rho, rho ux, rho uy, rho uz], Fluid state in the cells left/right of the interface.~%")
@@ -74,7 +81,9 @@ calcEulerFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
     printf(fh, "  // fluid_l/r:  [rho, rho ux, rho uy, rho uz, energy], Fluid state in the cells left/right of the interface.~%"),
   printf(fh, "  // flux:       Output surface expansion of the numerical flux, along the coordinate~%"),
   printf(fh, "  //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz~a], ~a modes each).~%", if isIso then "" else ", F_energy", NSurf),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
   printf(fh, "~%"),
+
 
   for s in ["l", "r"] do (
     for k : 1 thru numEq do (
@@ -131,9 +140,10 @@ calcEulerFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
     flush_output(fh)
   ),
 
-  /* Stage 2: waves and speeds of the Riemann solver. */
+  /* Stage 2: waves and speeds of the Riemann solver, and the largest absolute speed. */
+  printf(fh, "  double amax = 0.0; ~%"),
   printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", numNodes),
-  printf(fh, "    ~a_waves(par->rp_type, par->~a, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); ~%", frameHd, param),
+  printf(fh, "    amax = fmax(amax, ~a_waves(par->rp_type, par->~a, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n])); ~%", frameHd, param),
   printf(fh, "  } ~%"),
   printf(fh, "~%"),
 
@@ -172,6 +182,8 @@ calcEulerFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
     ),
     printf(fh, "~%")
   ),
+  printf(fh, "  const double jacob_pos_min = fmin(jacob_pos_l[~a], jacob_pos_r[~a]); ~%", (polyOrder+1)*(dir-1), (polyOrder+1)*(dir-1)),
+  printf(fh, "  return ~a*lenr*amax/(dx[~a]*jacob_pos_min); ~%", float(2*polyOrder+1), dir-1),
   printf(fh, "} ~%")
 );
 

@@ -14,7 +14,10 @@
    euler_flux_surf (fluid-euler-surf.mac). The updater that loops over the faces
    (gkyl_dg_fluid_conf_flux_surf) stores it as the flux of the wall face, so the surface kernel of
    the boundary cell (euler_surf) needs no boundary version, and the wall losses of the species
-   are the integral of the stored flux.
+   are the integral of the stored flux. The kernel returns the CFL rate of the wall face,
+   (2p+1) s_max / (J dx), with s_max the largest over the quadrature points of the
+   characteristic speed of the boundary state along the normal (|u_n| + c; isothermal:
+   max |u_n -+ vt|) and J the position-map Jacobian of the boundary cell.
 */
 
 load("core/modal-basis.mac");
@@ -40,12 +43,13 @@ evalOnFace(fld, cdim, basisFun, polyOrder, bC, cv, dir, i, side) := block([basis
 
 /* Wall flux on the wall face of the boundary cell (edge = -1: its lower face, edge = 1: its upper face). */
 calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
-  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,basisStr,numNodes,numEq,frameHd,param,wallFn,k,i,side],
+  [varsC,bC,NC,cv,surfVars,bSurf,NSurf,basisStr,numNodes,numEq,frameHd,param,wallFn,speedFn,k,i,side],
 
   numEq : if isIso then 4 else 5,
   frameHd : if isIso then "gkyl_iso_euler_frame" else "gkyl_euler_frame",
   param : if isIso then "vt" else "gas_gamma",
   wallFn : sconcat(frameHd, "_split_flux"),
+  speedFn : sconcat(frameHd, "_max_abs_speed"),
 
   kill(varsC, bC),
   [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
@@ -62,12 +66,16 @@ calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
   NSurf : length(bSurf),
   basisStr : sconcat(basisFun, "_", cdim, "x", "_p", polyOrder),
 
-  printf(fh, "GKYL_CU_DH void ~a~a_~ax_~a_p~a(double ~a, const struct gkyl_wave_cell_geom *geom,
-    const int edge, const double *fluid_skin, double* GKYL_RESTRICT flux_wall) ~%{ ~%", funcNm, cvars[dir], cdim, basisFun, polyOrder, param),
+  printf(fh, "GKYL_CU_DH double ~a~a_~ax_~a_p~a(double ~a, const double *dx, const double *jacob_pos,
+    const struct gkyl_wave_cell_geom *geom, const int edge, const double *fluid_skin,
+    double* GKYL_RESTRICT flux_wall) ~%{ ~%", funcNm, cvars[dir], cdim, basisFun, polyOrder, param),
   if isIso then
     printf(fh, "  // vt:         Thermal speed.~%")
   else
     printf(fh, "  // gas_gamma:  Adiabatic index.~%"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printf(fh, "  // jacob_pos:  Position-map Jacobian per configuration direction of the boundary cell~%"),
+  printf(fh, "  //             (cdim blocks of ~a equal entries).~%", polyOrder+1),
   printf(fh, "  // geom:       Geometry of the wall face.~%"),
   printf(fh, "  // edge:       -1 if the wall is the lower face of the boundary cell, +1 if its upper face.~%"),
   if isIso then
@@ -76,6 +84,7 @@ calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
     printf(fh, "  // fluid_skin: [rho, rho ux, rho uy, rho uz, energy], Fluid state of the boundary cell.~%"),
   printf(fh, "  // flux_wall:  Output surface expansion of the flux through the wall, along the coordinate~%"),
   printf(fh, "  //             direction ([F_rho, F_rhoux, F_rhouy, F_rhouz~a], ~a modes each).~%", if isIso then "" else ", F_energy", NSurf),
+  printf(fh, "  // Returns the CFL rate of the wall face.~%"),
   printf(fh, "~%"),
   printf(fh, "  const double sgn = edge; ~%"),
   printf(fh, "~%"),
@@ -87,6 +96,7 @@ calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
   printf(fh, "  double q_local[~a] = {0.0}; ~%", numEq),
   printf(fh, "  double fhat_local[~a] = {0.0}; ~%", numEq),
   printf(fh, "  double fhat[~a] = {0.0}; ~%", numEq),
+  printf(fh, "  double amax = 0.0; ~%"),
   if cdim > 1 then (
     for k : 1 thru numEq do (
       printf(fh, "  double flux_~a_quad[~a] = {0.0}; ~%", eulerFlds[k], numNodes)
@@ -107,6 +117,7 @@ calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
     printf(fh, "  } ~%"),
     printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q, q_local); ~%", frameHd, dir-1, dir-1, dir-1),
     printf(fh, "  ~a(~a, sgn, q_local, fhat_local); ~%", wallFn, param),
+    printf(fh, "  amax = fmax(amax, ~a(~a, q_local)); ~%", speedFn, param),
     printf(fh, "  ~a_rot_to_global(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local, fhat); ~%", frameHd, dir-1, dir-1, dir-1),
     for k : 1 thru numEq do (
       if cdim = 1 then
@@ -124,5 +135,6 @@ calcEulerWallFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
     ),
     printf(fh, "~%")
   ),
+  printf(fh, "  return ~a*amax/(dx[~a]*jacob_pos[~a]); ~%", float(2*polyOrder+1), dir-1, (polyOrder+1)*(dir-1)),
   printf(fh, "} ~%")
 );

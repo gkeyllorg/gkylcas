@@ -7,12 +7,13 @@
      from the node values of the state (dg_conf_nodal_conf_to_nodal) and the primitive variables
      that the fluid-variables updater recovers at the same nodes. Every term of the flux is a
      product of two p = 1 factors, so this equals the exactly integrated volume term of the p = 1
-     interpolants of the node values; it also returns the CFL frequency from the nodal |lambda+-|;
+     interpolants of the node values;
    - the surface terms as two kernels, as the Euler surface kernels: the numerical flux of one
      interface, that of the Riemann solver and equation of state in par (sr_euler_numerical_flux of
      gkyl_wv_sr_euler_priv.h, sr_ultra_rel_euler_numerical_flux of gkyl_wv_sr_ultra_rel_euler_priv.h:
-     each face state recovered once) at the surface Gauss-Legendre nodes, and the increments of a
-     cell from the stored fluxes of its two faces;
+     each face state recovered once) at the surface Gauss-Legendre nodes, which also returns the
+     CFL rate of the interface, and the increments of a cell from the stored fluxes of its two
+     faces;
    - the vertex positivity limiter (Zhang & Shu 2010). With a rest-mass density, of D and q with
      the admissible set of Wu & Tang 2015: the D slopes are scaled so that D_v >= eps D_avg at the
      vertices, then all slopes so that q(U_v) >= eps q_avg, with
@@ -40,12 +41,11 @@ srEulerPrefix(isUltraRel) := if isUltraRel then "sr_ultra_rel_euler" else "sr_eu
 /* Volume term: sr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, prim, fluid, out). prim holds the
    primitive variables at the 2^cdim interior Gauss-Legendre nodes in the node order of
    gkyl_dg_conf_nodal, in blocks [v_x, v_y, v_z, p, cs^2].
-   Ultra-relativistic gas: sr_ultra_rel_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, gas_gamma,
-   prim, fluid, out), with prim in blocks [v_x, v_y, v_z, p, 1/W^2]. The flux and the largest
-   |lambda| of a node along direction d are those of the wave equation object
-   (sr_ultra_rel_euler_flux, sr_ultra_rel_euler_max_abs_speed_prim) for the state and the
-   primitive variables with the vector components in the cyclic order (d, d+1, d+2), a rotation
-   that puts d along the normal. */
+   Ultra-relativistic gas: sr_ultra_rel_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, prim, fluid,
+   out), with prim in blocks [v_x, v_y, v_z, p, 1/W^2]. The flux of a node along direction d is
+   that of the wave equation object (sr_ultra_rel_euler_flux) for the state and the primitive
+   variables with the vector components in the cyclic order (d, d+1, d+2), a rotation that puts d
+   along the normal. The CFL rate is that of the faces; the volume kernels return none. */
 calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   [srFlds, nf, pre, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, cyc],
 
@@ -60,17 +60,12 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   NN : length(nodes),
 
   printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
-  if isUltraRel then
-    printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, double gas_gamma, const double *prim, ~%", funcNm)
-  else
-    printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, const double *prim, ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *jacob_pos, const double *prim, ~%", funcNm),
   printf(fh, "  const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
   printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
   printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal~%"),
   printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
-  if isUltraRel then
-    printf(fh, "  // gas_gamma: Adiabatic index.~%"),
   printf(fh, "  // prim:      Primitive variables at the ~a interior Gauss-Legendre nodes (node order of~%", NN),
   if isUltraRel then
     printf(fh, "  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].~%")
@@ -78,7 +73,6 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, cs^2].~%"),
   printf(fh, "  // fluid:     ~a, Fluid input state vector.~%", srEulerStateStr(isUltraRel)),
   printf(fh, "  // out:       Incremented output.~%"),
-  printf(fh, "  // Returns the CFL frequency, sum_d (2p+1) max |lambda_d| / dx_d over the nodes.~%"),
   printf(fh, "~%"),
   for d : 1 thru cdim do
     printf(fh, "  const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
@@ -92,13 +86,12 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   if isUltraRel then
     printf(fh, "  const double *p = &prim[~a], *w2inv = &prim[~a]; ~%", 3*NN, 4*NN)
   else
-    printf(fh, "  const double *p = &prim[~a], *cs2 = &prim[~a]; ~%", 3*NN, 4*NN),
+    printf(fh, "  const double *p = &prim[~a]; ~%", 3*NN),
   printf(fh, "~%"),
 
-  /* Flux of each direction at the nodes, flux<d>[m*NN + q], and the largest |lambda|. */
+  /* Flux of each direction at the nodes, flux<d>[m*NN + q]. */
   for d : 1 thru cdim do
     printf(fh, "  double flux~a[~a]; ~%", srCvars[d], nf*NN),
-  printf(fh, "  double amax[~a] = {0.0}; ~%", cdim),
   printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NN),
   if isUltraRel then (
     for d : 1 thru cdim do (
@@ -117,11 +110,9 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
       printf(fh, "    sr_ultra_rel_euler_flux(q~a, &prim~a, f~a); ~%", srCvars[d], srCvars[d], srCvars[d]),
       printf(fh, "    flux~a[q] = f~a[0]; ~%", srCvars[d], srCvars[d]),
       for i : 1 thru 3 do
-        printf(fh, "    flux~a[~a + q] = f~a[~a]; ~%", srCvars[d], (1+cyc[i])*NN, srCvars[d], i),
-      printf(fh, "    amax[~a] = fmax(amax[~a], sr_ultra_rel_euler_max_abs_speed_prim(gas_gamma, &prim~a)); ~%", d-1, d-1, srCvars[d])
+        printf(fh, "    flux~a[~a + q] = f~a[~a]; ~%", srCvars[d], (1+cyc[i])*NN, srCvars[d], i)
     )
   ) else (
-    printf(fh, "    const double v2 = vel[0][q]*vel[0][q] + vel[1][q]*vel[1][q] + vel[2][q]*vel[2][q]; ~%"),
     for d : 1 thru cdim do (
       printf(fh, "    const double v~a = vel[~a][q]; ~%", srCvars[d], d-1),
       printf(fh, "    flux~a[q] = qn[q]*v~a; ~%", srCvars[d], srCvars[d]),
@@ -131,8 +122,7 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
         else
           printf(fh, "    flux~a[~a + q] = qn[~a + q]*v~a; ~%", srCvars[d], m*NN, m*NN, srCvars[d])
       ),
-      printf(fh, "    flux~a[~a + q] = (qn[~a + q] + p[q])*v~a; ~%", srCvars[d], 4*NN, 4*NN, srCvars[d]),
-      printf(fh, "    amax[~a] = fmax(amax[~a], sr_euler_max_speed_dir(v~a, v2, cs2[q])); ~%", d-1, d-1, srCvars[d])
+      printf(fh, "    flux~a[~a + q] = (qn[~a + q] + p[q])*v~a; ~%", srCvars[d], 4*NN, 4*NN, srCvars[d])
     )
   ),
   printf(fh, "  } ~%"),
@@ -155,25 +145,29 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "~%")
   ),
 
-  printf(fh, "  return 1.5*(~a); ~%", simplode(makelist(sconcat("dx1", d-1, "*amax[", d-1, "]"), d, 1, cdim), " + ")),
   printf(fh, "} ~%")
 )$
 
 /* Numerical flux of one interface in direction dir:
-   sr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, geom, fluid_l, fluid_r, flux)
+   sr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, dx, jacob_pos_l, jacob_pos_r, geom, fluid_l,
+   fluid_r, flux)
    (sr_ultra_rel_euler_flux_surf... for the ultra-relativistic gas), the surface expansion of the
    flux of the Riemann solver of par (gkyl_sr_euler_inp: the solver and the equation of state;
    gkyl_sr_ultra_rel_euler_inp: the solver and the adiabatic index) at the surface Gauss-Legendre
    nodes,
    with the arguments and the layout of the Euler interface-flux kernels (euler_flux_surf,
    fluid-euler-surf.mac). The updater that loops over the faces (gkyl_dg_fluid_conf_flux_surf)
-   calls it once per interface and stores the result.
+   calls it once per interface and stores the result. The kernel returns the CFL rate of the
+   interface, 3 max(1/J_l, 1/J_r) s_max / dx, with s_max the largest absolute speed the solver
+   returns over the nodes (times lenr) and J_l, J_r the position-map Jacobians of the two cells.
    With isGr the kernel is that of the general relativistic system (fluid-gr-euler.mac):
-   gr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, frame, fluid_l, fluid_r, flux), with one
+   gr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, dx, jacob_pos_l, jacob_pos_r, frame, fluid_l,
+   fluid_r, flux), with one
    orthonormal frame per surface node (struct gkyl_gr_face_frame) in place of the geometry of the
    interface; the flux of a node is that of the solver in its frame in the coordinates of the
    spacetime (gr_euler_numerical_flux with the lenr and the shift of the frame), rotated back
-   with the reciprocal triple of the frame. */
+   with the reciprocal triple of the frame; s_max is then the largest coordinate speed
+   |lenr s - shift|. */
 calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
   [srFlds, nf, pre, grPre, rotPre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf,
    basisStr, evalStr, k, i, s],
@@ -209,27 +203,36 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
   ),
   if isGr then (
-    printf(fh, "GKYL_CU_DH void ~a(const ~a *par, const struct gkyl_gr_face_frame *frame, ~%", funcNm, parType),
+    printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
+    printf(fh, "  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, ~%"),
     printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
     if isUltraRel then
       printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
     else
       printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
+    printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+    printf(fh, "  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right~%"),
+    printf(fh, "  //             of the interface (cdim blocks of 2 equal entries).~%"),
     printf(fh, "  // frame:      Orthonormal frame, lenr and shift of the interface at each of its ~a surface~%", numNodes),
     printf(fh, "  //             Gauss-Legendre nodes (the lower face of the right cell).~%"),
     printf(fh, "  // fluid_l/r:  sqrt(gamma) ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
   ) else (
-    printf(fh, "GKYL_CU_DH void ~a(const ~a *par, const struct gkyl_wave_cell_geom *geom, ~%", funcNm, parType),
+    printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
+    printf(fh, "  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, ~%"),
     printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
     if isUltraRel then
       printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
     else
       printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
+    printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+    printf(fh, "  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right~%"),
+    printf(fh, "  //             of the interface (cdim blocks of 2 equal entries).~%"),
     printf(fh, "  // geom:       Geometry of the interface (the lower face of the right cell).~%"),
     printf(fh, "  // fluid_l/r:  ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
   ),
   printf(fh, "  // flux:       Output surface expansion of the numerical flux, along the coordinate~%"),
   printf(fh, "  //             direction (~a, ~a modes each).~%", srEulerFluxStr(isUltraRel), NSurf),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
   printf(fh, "~%"),
   for s in ["l", "r"] do (
     for k : 1 thru nf do
@@ -278,13 +281,15 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
     flush_output(fh)
   ),
 
-  /* Stage 2: numerical flux F(q_l) + amdq in the frame of the interface; with isGr, in the
-     coordinates of the spacetime, with the lenr and the shift of the frame of the node. */
+  /* Stage 2: numerical flux F(q_l) + amdq in the frame of the interface, and the largest
+     absolute speed; with isGr, in the coordinates of the spacetime, with the lenr and the shift
+     of the frame of the node. */
+  printf(fh, "  double amax = 0.0; ~%"),
   for i : 1 thru numNodes do (
     if isGr then
-      printf(fh, "  ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a]); ~%", grPre, eosArg, i-1, i-1, i-1, i-1, i-1)
+      printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a])); ~%", grPre, eosArg, i-1, i-1, i-1, i-1, i-1)
     else
-      printf(fh, "  ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], fhat_local[~a]); ~%", pre, eosArg, i-1, i-1, i-1)
+      printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", pre, eosArg, i-1, i-1, i-1)
   ),
   printf(fh, "~%"),
 
@@ -314,6 +319,11 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
       printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad, &flux[~a]); ~%", basisStr, srFlds[k], (k-1)*NSurf),
     printf(fh, "~%")
   ),
+  printf(fh, "  const double jacob_pos_min = fmin(jacob_pos_l[~a], jacob_pos_r[~a]); ~%", 2*(dir-1), 2*(dir-1)),
+  if isGr then
+    printf(fh, "  return 3.0*amax/(dx[~a]*jacob_pos_min); ~%", dir-1)
+  else
+    printf(fh, "  return 3.0*lenr*amax/(dx[~a]*jacob_pos_min); ~%", dir-1),
   printf(fh, "} ~%")
 )$
 

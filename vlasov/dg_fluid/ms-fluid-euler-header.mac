@@ -6,19 +6,21 @@
 load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load("util_maxima/kernel-declarations.mac")$
 
-/* Return type and arguments of each kernel family; the volume, wall-flux and limiter terms read
-   the adiabatic index (Euler) or the thermal speed (isothermal Euler), the interface flux also the
-   Riemann solver. */
+/* Return type and arguments of each kernel family; the wall-flux and limiter terms read the
+   adiabatic index (Euler) or the thermal speed (isothermal Euler), the interface flux also the
+   Riemann solver. The interface and wall fluxes return the CFL rate of their face. */
 fluidSignatures(iso) := [
-  ["vol", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    if iso then "double vt" else "double gas_gamma", "const double *u", "const double *p", "const double *fluid",
-    "double* GKYL_RESTRICT out"]]],
-  ["flux_surf", ["void", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par", "const struct gkyl_wave_cell_geom *geom",
-    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
+  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const double *u", "const double *p", "const double *fluid", "double* GKYL_RESTRICT out"]]],
+  ["flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
+    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
+    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+    "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
     "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
-  ["wall_flux", ["void", [if iso then "double vt" else "double gas_gamma", "const struct gkyl_wave_cell_geom *geom",
-    "const int edge", "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
+  ["wall_flux", ["double", [if iso then "double vt" else "double gas_gamma", "const double *dx",
+    "const double *jacob_pos", "const struct gkyl_wave_cell_geom *geom", "const int edge",
+    "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
   ["integrated", ["void", ["const double *fluid", "const double* u_i", "const double* p_ij",
     "double* GKYL_RESTRICT int_fluid_vars"]]],
   ["source", ["void", ["const double* app_accel", "const double* fluid", "double* GKYL_RESTRICT out"]]],

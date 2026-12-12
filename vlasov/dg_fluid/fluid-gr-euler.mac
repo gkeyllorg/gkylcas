@@ -9,11 +9,11 @@
      gr_ultra_rel_euler_node_flux), and of the geometric source (gr_euler_source_node_rate of
      moments/zero/gkyl_gr_euler_source_priv.h), from the node values of the state, the primitive
      variables that the fluid-variables updater recovers at the same nodes, and the metric, its
-     gradient and an orthonormal frame at each node (struct gkyl_gr_node_geom); it also returns
-     the CFL frequency from the nodal coordinate speeds |lenr lambda+- - shift|;
+     gradient and an orthonormal frame at each node (struct gkyl_gr_node_geom);
    - the numerical flux of one interface at the surface Gauss-Legendre nodes, each in the
      orthonormal frame of the interface at the node (calcSrEulerFluxSurf of fluid-sr-euler.mac
-     with isGr); the increments of a cell from the stored fluxes are those of the special
+     with isGr), which also returns the CFL rate of the interface from the coordinate speeds
+     |lenr lambda - shift| of the nodes; the increments of a cell from the stored fluxes are those of the special
      relativistic kernels (sr_euler_surf, sr_ultra_rel_euler_surf);
    - the positivity limiter at the points where the scheme reads the state, the interior and the
      surface Gauss-Legendre nodes of a cell, each with the admissible set of the special
@@ -28,7 +28,8 @@ grEulerPrefix(isUltraRel) := if isUltraRel then "gr_ultra_rel_euler" else "gr_eu
 /* Volume term: gr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, geom, prim, fluid, out)
    (gr_ultra_rel_euler_vol... for the ultra-relativistic gas). prim holds the primitive variables
    at the 2^cdim interior Gauss-Legendre nodes in the node order of gkyl_dg_conf_nodal, in blocks
-   [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], and geom the geometry of the same nodes. */
+   [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], and geom the geometry of the same nodes. The CFL
+   rate is that of the faces; the volume kernels return none. */
 calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   [srFlds, nf, pre, eIdx, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, sub],
 
@@ -45,7 +46,7 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   NN : length(nodes),
 
   printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
-  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
   printf(fh, "  const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
   printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
@@ -57,7 +58,6 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   printf(fh, "  //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].~%"),
   printf(fh, "  // fluid:     sqrt(gamma) ~a, Fluid input state vector.~%", srEulerStateStr(isUltraRel)),
   printf(fh, "  // out:       Incremented output.~%"),
-  printf(fh, "  // Returns the CFL frequency, sum_d (2p+1) max |lenr_d lambda_d - shift_d| / dx_d over the nodes.~%"),
   printf(fh, "~%"),
   for d : 1 thru cdim do
     printf(fh, "  const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
@@ -70,11 +70,10 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   printf(fh, "~%"),
 
   /* Flux of each direction and geometric source at the nodes, flux<d>[m*NN + q] and
-     src[m*NN + q], and the largest coordinate speed. */
+     src[m*NN + q]. */
   for d : 1 thru cdim do
     printf(fh, "  double flux~a[~a]; ~%", srCvars[d], nf*NN),
   printf(fh, "  double src[~a]; ~%", nf*NN),
-  printf(fh, "  double amax[~a] = {0.0}; ~%", cdim),
   printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NN),
   printf(fh, "    const struct gkyl_gr_metric_point *mp = &geom[q].metric; ~%"),
   printf(fh, "    const struct gkyl_gr_face_frame *fr = &geom[q].frame; ~%"),
@@ -100,8 +99,7 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "    ~a_node_flux(mp->lapse, mp->shift, fr->norm[~a]*fr->norm[~a] + fr->tau1[~a]*fr->tau1[~a] + fr->tau2[~a]*fr->tau2[~a], ~a, qv, pv, f, &lm, &lp); ~%",
       pre, d-1, d-1, d-1, d-1, d-1, d-1, d-1),
     for m : 1 thru nf do
-      printf(fh, "    flux~a[~a] = f[~a]; ~%", srCvars[d], if m = 1 then "q" else sconcat((m-1)*NN, " + q"), m-1),
-    printf(fh, "    amax[~a] = fmax(amax[~a], fmax(fabs(lm), fabs(lp))); ~%", d-1, d-1)
+      printf(fh, "    flux~a[~a] = f[~a]; ~%", srCvars[d], if m = 1 then "q" else sconcat((m-1)*NN, " + q"), m-1)
   ),
   printf(fh, "  } ~%"),
   printf(fh, "~%"),
@@ -128,7 +126,6 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "~%")
   ),
 
-  printf(fh, "  return 1.5*(~a); ~%", simplode(makelist(sconcat("dx1", d-1, "*amax[", d-1, "]"), d, 1, cdim), " + ")),
   printf(fh, "} ~%")
 )$
 

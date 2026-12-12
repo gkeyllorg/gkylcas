@@ -15,15 +15,17 @@ load(stringproc)$
 
 deco : "GKYL_CU_DH "$
 
-/* Return type and arguments of each kernel family. */
+/* Return type and arguments of each kernel family. The interface flux returns the CFL rate of
+   its face. */
 grEulerSignatures(ultraRel) := [
-  ["vol", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
     "const struct gkyl_gr_node_geom *geom", "const double *prim", "const double *fluid",
     "double* GKYL_RESTRICT out"]]],
   ["positivity", ["int", ["double eps", "const struct gkyl_gr_node_geom *geom",
     "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
     "double* GKYL_RESTRICT fluid"]]],
-  ["flux_surf", ["void", [if ultraRel then "const gkyl_gr_ultra_rel_euler_inp *par" else "const gkyl_gr_euler_inp *par",
+  ["flux_surf", ["double", [if ultraRel then "const gkyl_gr_ultra_rel_euler_inp *par" else "const gkyl_gr_euler_inp *par",
+    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
     "const struct gkyl_gr_face_frame *frame", "const double *fluid_l", "const double *fluid_r",
     "double* GKYL_RESTRICT flux"]]],
   ["limiter", ["void", ["double limiter_fac",

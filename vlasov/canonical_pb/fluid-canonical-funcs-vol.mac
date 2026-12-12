@@ -31,7 +31,7 @@ buildFluidCanonicalPBVolKernel(fh, funcNm, cdim, basisFun, polyOrder) := block(
 
   numC : length(bC), 
 
-  printf(fh, "double ~a(const double *w, const double *dxv, const double *phi, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *phi, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]: cell-center.~%"),
   printf(fh, "  // dxv[NDIM]: cell length.~%"),
   printf(fh, "  // phi: Potential in fluid system given by grad^2 phi = f where f is (one of) the evolved quantities.~%"),
@@ -51,8 +51,6 @@ buildFluidCanonicalPBVolKernel(fh, funcNm, cdim, basisFun, polyOrder) := block(
     printf(fh, "  ~a += ~a; ~%", out[i-1], dxdvInv*(float(expand(pb[i]))))
   ), 
   
-  /*  No CFL contribution, returns 0. */
-  printf(fh, "  return 0.; ~%"),
   printf(fh, "} ~%"),
   flush_output(fh)
 );
@@ -67,7 +65,7 @@ buildTwoFluidCanonicalPBVolKernel(fh, funcNm, cdim, basisFun, polyOrder) := bloc
 
   numC : length(bC), 
 
-  printf(fh, "double ~a(const double *w, const double *dxv, const double *phi, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *phi, const double *f, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]: cell-center.~%"),
   printf(fh, "  // dxv[NDIM]: cell length.~%"),
   printf(fh, "  // phi: Potential in fluid system given by grad^2 phi = f where f is (one of) the evolved quantities.~%"),
@@ -94,8 +92,6 @@ buildTwoFluidCanonicalPBVolKernel(fh, funcNm, cdim, basisFun, polyOrder) := bloc
     printf(fh, "  ~a += ~a; ~%", out2[i-1], dxdvInv*(float(expand(pb2[i]))))
   ), 
   
-  /*  No CFL contribution, returns 0. */
-  printf(fh, "  return 0.; ~%"),
   printf(fh, "} ~%"),
   flush_output(fh)
 );

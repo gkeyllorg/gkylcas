@@ -14,14 +14,14 @@ load(stringproc)$
 
 deco : "GKYL_CU_DH "$
 
-/* Return type and arguments of each kernel family. The volume term of the ultra-relativistic
-   gas reads the adiabatic index. */
+/* Return type and arguments of each kernel family. The interface flux returns the CFL rate of
+   its face. */
 srEulerSignatures(ultraRel) := [
-  ["vol", ["double", append(["const double *w", "const double *dxv", "const double *jacob_pos"],
-    if ultraRel then ["double gas_gamma"] else [],
-    ["const double *prim", "const double *fluid", "double* GKYL_RESTRICT out"])]],
+  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const double *prim", "const double *fluid", "double* GKYL_RESTRICT out"]]],
   ["positivity", ["int", ["double eps", "double* GKYL_RESTRICT fluid"]]],
-  ["flux_surf", ["void", [if ultraRel then "const gkyl_sr_ultra_rel_euler_inp *par" else "const gkyl_sr_euler_inp *par",
+  ["flux_surf", ["double", [if ultraRel then "const gkyl_sr_ultra_rel_euler_inp *par" else "const gkyl_sr_euler_inp *par",
+    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
     "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
     "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
