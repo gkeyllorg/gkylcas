@@ -72,13 +72,15 @@ eulerSurfKernels(iso) := fluidDirKernels([["flux_surf", eulerHead("flux_surf", i
                                           ["surf", eulerHead("surf", iso)]], iso)$
 /* Absorbing wall: the flux of a wall face, in the layout of the interface flux. */
 eulerWallFluxKernels(iso) := fluidDirKernels([["wall_flux", eulerHead("wall_flux", iso)]], iso)$
-/* Grid mapped by mapc2p: per configuration space the volume term, then per direction the
-   numerical flux of an interface, that of a face of an edge with an exterior state, and the flux
-   of an absorbing wall. The surface increments are those of the grid without a map. */
+/* Grid mapped by mapc2p: per configuration space the volume term and the momentum source of a
+   chart, then per direction the numerical flux of an interface, that of a face of an edge with
+   an exterior state, and the flux of an absorbing wall. The surface increments are those of the
+   grid without a map. */
 eulerMappedKernels(iso) := block([out, cs, dir],
   out : [],
   for cs in fluidConfSpaces() do (
     out : endcons(fluidRecord("mapped_vol", eulerHead("mapped_vol", iso), 0, cs, iso), out),
+    out : endcons(fluidRecord("mapped_source", eulerHead("mapped_source", iso), 0, cs, iso), out),
     for dir : 1 thru cs[2] do (
       out : endcons(fluidRecord("mapped_flux_surf", eulerHead("mapped_flux_surf", iso), dir, cs, iso), out),
       out : endcons(fluidRecord("mapped_edge_flux_surf", eulerHead("mapped_edge_flux_surf", iso), dir, cs, iso), out),

@@ -3,7 +3,7 @@ load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load(stringproc)$
 /* This script generates the kernels of the Euler and the isothermal Euler equations on a grid
    mapped by mapc2p (fluid-euler-mapped.mac), eulerMappedKernels(false) and
-   eulerMappedKernels(true) (dg-fluid-kernel-lists.mac): euler_mapped_vol,
+   eulerMappedKernels(true) (dg-fluid-kernel-lists.mac): euler_mapped_vol, euler_mapped_source,
    euler_mapped_flux_surf, euler_mapped_edge_flux_surf, euler_mapped_wall_flux and their
    iso_euler_ counterparts. ms-fluid-euler-header.mac declares them. */
 
@@ -18,6 +18,7 @@ for k in append(eulerMappedKernels(false), eulerMappedKernels(true)) do block([f
     printf(fh, "#include <gkyl_basis_~a_~ax_p~a_upwind_quad_to_modal.h> ~%", basisFun, cdim, polyOrder)
   ),
   if (fam = "mapped_vol") then calcEulerMappedVol(fh, name, cdim, basisFun, polyOrder, isIso)
+  elseif (fam = "mapped_source") then calcEulerMappedSource(fh, name, cdim, basisFun, polyOrder, isIso)
   elseif (fam = "mapped_flux_surf") then calcEulerMappedFluxSurfInDir(dir, fh, name, cdim, basisFun, polyOrder, isIso)
   elseif (fam = "mapped_edge_flux_surf") then calcEulerMappedEdgeFluxInDir(dir, fh, name, cdim, basisFun, polyOrder, isIso, false)
   elseif (fam = "mapped_wall_flux") then calcEulerMappedEdgeFluxInDir(dir, fh, name, cdim, basisFun, polyOrder, isIso, true)

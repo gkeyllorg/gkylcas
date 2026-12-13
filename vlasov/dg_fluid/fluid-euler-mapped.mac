@@ -35,6 +35,19 @@
      (fluid-euler-wall-flux.mac). Its CFL rate takes the largest characteristic speed of the
      trace along the normal.
 
+   - euler_mapped_source: the momentum source of a chart whose metric varies, for a state
+     J sqrt(gamma) Q with the records of gkyl_dg_metric_records made with map_with_sqrt_det
+     (rjac the reciprocal of the projection of J sqrt(gamma)):
+
+       J sqrt(gamma) s_i = (1/2) J sqrt(gamma) rho v^j v^k d_i gamma_jk + p g_i,
+
+     by the quadrature of the volume nodes, with d_i gamma_jk the gradient of the metric of the
+     chart and g_i the pressure factor of the records at the node (gkyl_dg_chart_source): the
+     weak divergence of J sqrt(gamma) e^a_i taken with the quadrature of the fluxes, which stands
+     for J d_i sqrt(gamma), so that a gas at rest with a uniform pressure stays at rest. The
+     first term is homogeneous of degree one in the state and takes the node values of the
+     state; the pressure is rjac times that of the node values.
+
    The surface increments of a cell from the stored fluxes are those of euler_surf. */
 
 load("vlasov/dg_fluid/fluid-euler-surf.mac")$
@@ -42,6 +55,88 @@ load("core/nodal_operations/nodal_functions.mac")$
 
 /* Comment lines of the state of a kernel argument. */
 eulerMappedStateStr(isIso) := if isIso then "J [rho, S_x, S_y, S_z]" else "J [rho, S_x, S_y, S_z, E]"$
+
+/* Momentum source of a chart:
+   euler_mapped_source_<c>x_<basis>_p1(gas_gamma, metric, map, src, fluid, out)
+   (iso_euler_mapped_source..., with the thermal speed vt). */
+calcEulerMappedSource(fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
+  [numEq, param, varsC, bC, NC, nodes, NN, k, n, m, i, incr, sub],
+
+  numEq : if isIso then 4 else 5,
+  param : if isIso then "vt" else "gas_gamma",
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+  nodes : gaussOrd(polyOrder+1, cdim),
+  NN : length(nodes),
+
+  printf(fh, "GKYL_CU_DH void ~a(double ~a,~%", funcNm, param),
+  printf(fh, "    const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map,~%"),
+  printf(fh, "    const struct gkyl_dg_chart_source *src, const double *fluid,~%"),
+  printf(fh, "    double* GKYL_RESTRICT out) ~%{ ~%"),
+  if isIso then
+    printf(fh, "  // vt:        Thermal speed.~%")
+  else
+    printf(fh, "  // gas_gamma: Adiabatic index.~%"),
+  printf(fh, "  // metric:    Metric of the chart at the ~a volume Gauss-Legendre nodes (node order of~%", NN),
+  printf(fh, "  //            gkyl_dg_conf_nodal): node n takes metric[n].~%"),
+  printf(fh, "  // map:       Terms of the map of the grid at the same nodes: node n takes map[n].~%"),
+  printf(fh, "  // src:       Gradient of the metric of the chart and pressure factor at the same~%"),
+  printf(fh, "  //            nodes: node n takes src[n].~%"),
+  printf(fh, "  // fluid:     ~a, Fluid input state vector (momentum with the~%", eulerMappedStateStr(isIso)),
+  printf(fh, "  //            index down in the basis of the chart; J that of the map times~%"),
+  printf(fh, "  //            sqrt(gamma)).~%"),
+  printf(fh, "  // out:       Incremented output.~%"),
+  printf(fh, "~%"),
+
+  printf(fh, "  double qn[~a]; ~%", numEq*NN),
+  for m : 1 thru numEq do
+    printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
+  printf(fh, "~%"),
+
+  /* Source of each momentum component at the nodes, source[i*NN + n]. */
+  printf(fh, "  double source[~a]; ~%", 3*NN),
+  printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", NN),
+  printf(fh, "    const double *gi = metric[n].metric_inv; ~%"),
+  printf(fh, "    const double rho = qn[n], sx = qn[~a + n], sy = qn[~a + n], sz = qn[~a + n]; ~%", NN, 2*NN, 3*NN),
+  if not isIso then
+    printf(fh, "    const double en = qn[~a + n]; ~%", 4*NN),
+  printf(fh, "    // Velocity with the index up, v^j = gamma^jk S_k / rho, and the pressure. ~%"),
+  printf(fh, "    const double rrho = 1.0/rho; ~%"),
+  printf(fh, "    const double vx = (gi[0]*sx + gi[1]*sy + gi[2]*sz)*rrho; ~%"),
+  printf(fh, "    const double vy = (gi[1]*sx + gi[3]*sy + gi[4]*sz)*rrho; ~%"),
+  printf(fh, "    const double vz = (gi[2]*sx + gi[4]*sy + gi[5]*sz)*rrho; ~%"),
+  if isIso then
+    printf(fh, "    const double pr = map[n].rjac*vt*vt*rho; ~%")
+  else
+    printf(fh, "    const double pr = map[n].rjac*(gas_gamma - 1.0)*(en - 0.5*(sx*vx + sy*vy + sz*vz)); ~%"),
+  printf(fh, "    for (int i = 0; i < 3; ++i) { ~%"),
+  printf(fh, "      // d_i gamma_jk in the order xx, xy, xz, yy, yz, zz. ~%"),
+  printf(fh, "      const double *dg = src[n].dmetric[i]; ~%"),
+  printf(fh, "      const double vdgv = dg[0]*vx*vx + dg[3]*vy*vy + dg[5]*vz*vz + 2.0*(dg[1]*vx*vy + dg[2]*vx*vz + dg[4]*vy*vz); ~%"),
+  printf(fh, "      source[i*~a + n] = 0.5*rho*vdgv + pr*src[n].press_fac[i]; ~%", NN),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Quadrature of the source against the basis: the Gauss-Legendre weights are 1 for 2
+     points per direction. */
+  for m : 2 thru 4 do (
+    printf(fh, "  double *out~a = &out[~a]; ~%", eulerFlds[m], (m-1)*NC),
+    incr : makelist(0, k, 1, NC),
+    for k : 1 thru NC do (
+      for n : 1 thru NN do (
+        sub : makelist(varsC[i] = nodes[n][i], i, 1, cdim),
+        incr[k] : incr[k] + subst(sub, bC[k])*source[(m-2)*NN + n-1]
+      )
+    ),
+    writeCIncrExprs1(eval_string(sconcat("out", eulerFlds[m])), incr),
+    printf(fh, "~%")
+  ),
+
+  printf(fh, "} ~%")
+)$
 
 /* Volume term: euler_mapped_vol_<c>x_<basis>_p1(gas_gamma, dxv, metric, map, fluid, out)
    (iso_euler_mapped_vol..., with the thermal speed vt). */
