@@ -2,14 +2,17 @@ load("vlasov/dg_fluid/fluid-vars-positivity.mac")$
 load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load(stringproc)$
 /* This script generates the kernels fluid_vars_positivity_<c>x_ser_p1, the vertex
-   positivity limiter of a fluid state [rho, M, E] (see fluid-vars-positivity.mac),
-   fluidPositivityKernels(false) (dg-fluid-kernel-lists.mac). */
+   positivity limiter of a fluid state [rho, M, E], and fluid_vars_chart_positivity_<c>x_ser_p1,
+   the limiter at the nodes of a chart whose metric varies (see fluid-vars-positivity.mac),
+   fluidPositivityKernels(false) and fluidChartPositivityKernels(false)
+   (dg-fluid-kernel-lists.mac). */
 
-for k in fluidPositivityKernels(false) do block([fam, name, dir, cdim, basisFun, polyOrder, isIso, fh],
+for k in append(fluidPositivityKernels(false), fluidChartPositivityKernels(false)) do block([fam, name, dir, cdim, basisFun, polyOrder, isIso, fh],
   [fam, name, dir, cdim, basisFun, polyOrder, isIso] : k,
   disp(name),
   fh : openw(sconcat("~/max-out/", name, ".c")),
   if (fam = "positivity") then calcFluidPositivity(fh, name, cdim, basisFun, polyOrder, isIso)
+  elseif (fam = "chart_positivity") then calcFluidChartPositivity(fh, name, cdim, isIso)
   else error("ms-fluid-vars-positivity: unknown kernel family ", fam),
   close(fh)
 )$

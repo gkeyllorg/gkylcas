@@ -14,7 +14,7 @@ load(stringproc)$
    ms-fluid-euler-header.mac declares the kernels in gkyl_iso_euler_kernels.h. */
 
 for k in append(eulerVolKernels(true), fluidSourceKernels(true),
-                  fluidPositivityKernels(true), eulerSurfKernels(true), fluidLimiterKernels(true)) do block([fam, name, dir, cdim, basisFun, polyOrder, isIso, fh],
+                  fluidPositivityKernels(true), fluidChartPositivityKernels(true), eulerSurfKernels(true), fluidLimiterKernels(true)) do block([fam, name, dir, cdim, basisFun, polyOrder, isIso, fh],
   [fam, name, dir, cdim, basisFun, polyOrder, isIso] : k,
   disp(name),
   fh : openw(sconcat("~/max-out/", name, ".c")),
@@ -22,6 +22,7 @@ for k in append(eulerVolKernels(true), fluidSourceKernels(true),
   elseif (fam = "source") then calcEulerSource(fh, name, cdim, basisFun, polyOrder, isIso)
   elseif (fam = "em_source") then calcEulerEMSource(fh, name, cdim, basisFun, polyOrder, isIso)
   elseif (fam = "positivity") then calcFluidPositivity(fh, name, cdim, basisFun, polyOrder, isIso)
+  elseif (fam = "chart_positivity") then calcFluidChartPositivity(fh, name, cdim, isIso)
   elseif (fam = "flux_surf") then (
     printf(fh, "#include <gkyl_iso_euler_kernels.h> ~%"),
     if (cdim > 1) then (

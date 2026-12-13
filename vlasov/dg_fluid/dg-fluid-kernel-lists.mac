@@ -8,6 +8,7 @@
      fluidSourceKernels(iso)        -> ms-fluid-vars-source.mac (Euler)
      fluidLimiterKernels(iso)       -> ms-fluid-vars-limiter.mac (Euler)
      fluidPositivityKernels(iso)    -> ms-fluid-vars-positivity.mac (Euler)
+     fluidChartPositivityKernels(iso) -> ms-fluid-vars-positivity.mac (Euler)
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
      srEulerKernels(ultraRel)       -> ms-fluid-sr-euler.mac (both)
      grEulerKernels(ultraRel)       -> ms-fluid-gr-euler.mac (both)
@@ -93,6 +94,8 @@ fluidSourceKernels(iso) := fluidCellKernels([["source", fluidVarsHead("source", 
                                              ["em_source", fluidVarsHead("em_source", iso)]], iso)$
 fluidLimiterKernels(iso) := fluidDirKernels([["limiter", fluidVarsHead("limiter", iso)]], iso)$
 fluidPositivityKernels(iso) := fluidCellKernels([["positivity", fluidVarsHead("positivity", iso)]], iso)$
+/* Positivity limiter in a chart whose metric varies, at the volume and surface nodes. */
+fluidChartPositivityKernels(iso) := fluidCellKernels([["chart_positivity", fluidVarsHead("chart_positivity", iso)]], iso)$
 fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$
 
 /* Special relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
