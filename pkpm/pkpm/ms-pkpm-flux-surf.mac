@@ -8,8 +8,9 @@ load(stringproc)$
       pkpm_stream_surf{x,y,z}_<c>x1v_ser_p1 (configuration directions) and
       pkpm_accel_surfvpar_<c>x1v_ser_p1 (v_par direction; the domain edges are regular
       faces whose stored fluxes the closure fills),
-   3. the node values of the v_par flux pkpm_vel_flux_nodes_<c>x_ser_p1 and the v_par flux
-      kernels pkpm_vel_flux_vpar_<c>x1v_ser_p1,
+   3. the stages of the v_par flux gkyl_pkpm_vel_flux_stages_<c>x1v_p1.h, the node values of the
+      v_par flux pkpm_vel_flux_nodes_<c>x_ser_p1 and the v_par flux kernels
+      pkpm_vel_flux_vpar_<c>x1v_ser_p1,
    4. the velocity-space pass volume kernels pkpm_kinetic_vel_vol_<c>x1v_ser_p1. */
 
 cvars : ["x", "y", "z"]$
@@ -33,6 +34,12 @@ for c : 1 thru 3 do (
   disp(printf(false, "Creating ~a", funcName)),
   fh : openw(sconcat("~/max-out/", funcName, ".c")),
   calcPKPMAccelSurf(fh, funcName, c),
+  close(fh),
+
+  fname : sconcat("~/max-out/gkyl_pkpm_vel_flux_stages_", c, "x1v_p1.h"),
+  disp(printf(false, "stages: ~a", fname)),
+  fh : openw(fname),
+  writePKPMVelFluxStages(fh, c),
   close(fh),
 
   funcName : sconcat("pkpm_vel_flux_nodes_", c, "x_ser_p1"),
