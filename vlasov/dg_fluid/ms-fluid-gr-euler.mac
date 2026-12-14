@@ -19,14 +19,14 @@ deco : "GKYL_CU_DH "$
    its face. */
 grEulerSignatures(ultraRel) := [
   ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    "const struct gkyl_gr_node_geom *geom", "const double *prim", "const double *fluid",
+    "const struct gkyl_gr_node_geom *geom", "const double *press_fac", "const double *prim", "const double *fluid",
     "double* GKYL_RESTRICT out"]]],
   ["positivity", ["int", ["double eps", "const struct gkyl_gr_node_geom *geom",
     "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
     "double* GKYL_RESTRICT fluid"]]],
   ["flux_surf", ["double", [if ultraRel then "const gkyl_gr_ultra_rel_euler_inp *par" else "const gkyl_gr_euler_inp *par",
     "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
-    "const struct gkyl_gr_face_frame *frame", "const double *fluid_l", "const double *fluid_r",
+    "const struct gkyl_gr_face_frame *frame", "const double *dens", "const double *fluid_l", "const double *fluid_r",
     "double* GKYL_RESTRICT flux"]]],
   ["limiter", ["void", ["double limiter_fac",
     if ultraRel then "double gas_gamma" else "const struct sr_euler_eos *eos",

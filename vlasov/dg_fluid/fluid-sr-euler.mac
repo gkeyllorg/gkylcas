@@ -204,7 +204,7 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
   ),
   if isGr then (
     printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
-    printf(fh, "  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, ~%"),
+    printf(fh, "  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, const double *dens, ~%"),
     printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
     if isUltraRel then
       printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
@@ -215,6 +215,10 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
     printf(fh, "  //             of the interface (cdim blocks of 2 equal entries).~%"),
     printf(fh, "  // frame:      Orthonormal frame, lenr and shift of the interface at each of its ~a surface~%", numNodes),
     printf(fh, "  //             Gauss-Legendre nodes (the lower face of the right cell).~%"),
+    printf(fh, "  // dens:       At each surface node, sqrt(gamma) of the node over the trace there of the~%"),
+    printf(fh, "  //             expansion of sqrt(gamma) of the left cell (dens[2 i]) and of the right cell~%"),
+    printf(fh, "  //             (dens[2 i + 1]): the traces of the states times these are the states of the~%"),
+    printf(fh, "  //             two sides with sqrt(gamma) of the node.~%"),
     printf(fh, "  // fluid_l/r:  sqrt(gamma) ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
   ) else (
     printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
@@ -258,7 +262,8 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
      their chains of divisions and square roots run side by side in an out-of-order processor. */
 
   /* Stage 1: states at the quadrature points, q_l (left cell, its upper edge) and q_r (right
-     cell, its lower edge), rotated to the frame of the interface. */
+     cell, its lower edge), rotated to the frame of the interface. With isGr the traces take the
+     factors dens, so that both states carry sqrt(gamma) of the node. */
   for i : 1 thru numNodes do (
     for s in [["l", 1, "r"], ["r", -1, "l"]] do (
       for k : 1 thru nf do (
@@ -267,7 +272,10 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
         ) else (
           evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", srFlds[k], "_", s[1], ")")
         ),
-        printf(fh, "  q_~a[~a][~a] = ~a; ~%", s[1], i-1, k-1, evalStr)
+        if isGr then
+          printf(fh, "  q_~a[~a][~a] = dens[~a]*(~a); ~%", s[1], i-1, k-1, 2*(i-1) + (if s[1] = "l" then 0 else 1), evalStr)
+        else
+          printf(fh, "  q_~a[~a][~a] = ~a; ~%", s[1], i-1, k-1, evalStr)
       )
     ),
     if isGr then (

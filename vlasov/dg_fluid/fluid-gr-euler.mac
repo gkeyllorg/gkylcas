@@ -25,10 +25,12 @@ load("vlasov/dg_fluid/fluid-sr-euler.mac")$
    of the kernels gkyl_<prefix>_kernels.h. */
 grEulerPrefix(isUltraRel) := if isUltraRel then "gr_ultra_rel_euler" else "gr_euler"$
 
-/* Volume term: gr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, geom, prim, fluid, out)
+/* Volume term: gr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, geom, press_fac, prim, fluid, out)
    (gr_ultra_rel_euler_vol... for the ultra-relativistic gas). prim holds the primitive variables
    at the 2^cdim interior Gauss-Legendre nodes in the node order of gkyl_dg_conf_nodal, in blocks
-   [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], and geom the geometry of the same nodes. The CFL
+   [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], and geom the geometry of the same nodes. The
+   momentum source of a node gains sqrt(gamma) p times press_fac, which makes its pressure terms
+   those of the weak derivative of alpha sqrt(gamma) taken with the nodes of the fluxes. The CFL
    rate is that of the faces; the volume kernels return none. */
 calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   [srFlds, nf, pre, eIdx, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, sub],
@@ -47,13 +49,17 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
 
   printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
   printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
-  printf(fh, "  const struct gkyl_gr_node_geom *geom, const double *prim, const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
+  printf(fh, "  const struct gkyl_gr_node_geom *geom, const double *press_fac, const double *prim, const double *fluid, ~%"),
+  printf(fh, "  double* GKYL_RESTRICT out) ~%{ ~%"),
   printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
   printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal~%"),
   printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
   printf(fh, "  // geom:      Metric, its gradient and an orthonormal frame at the ~a interior Gauss-Legendre~%", NN),
   printf(fh, "  //            nodes (node order of gkyl_dg_conf_nodal).~%"),
+  printf(fh, "  // press_fac: At each node, 3 values: for each momentum component, the weak derivative of~%"),
+  printf(fh, "  //            alpha sqrt(gamma) (nodes of the fluxes of the solve) minus its derivative at~%"),
+  printf(fh, "  //            the node, over sqrt(gamma).~%"),
   printf(fh, "  // prim:      Primitive variables at the same nodes, in blocks~%"),
   printf(fh, "  //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].~%"),
   printf(fh, "  // fluid:     sqrt(gamma) ~a, Fluid input state vector.~%", srEulerStateStr(isUltraRel)),
@@ -91,7 +97,7 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "    src[~a + q] = gr_euler_source_node_rate(mp, fr->norm, fr->tau1, fr->tau2, &qv[1], qv[4] + qv[0], pv, rate_mom); ~%", 4*NN)
   ),
   for i : 1 thru 3 do
-    printf(fh, "    src[~a + q] = rate_mom[~a]; ~%", i*NN, i-1),
+    printf(fh, "    src[~a + q] = rate_mom[~a] + pv[3]*press_fac[3*q + ~a]; ~%", i*NN, i-1, i-1),
   printf(fh, "~%"),
   printf(fh, "    double f[~a], lm, lp; ~%", nf),
   for d : 1 thru cdim do (
@@ -139,9 +145,11 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
    relativistic system; the D step and the q step are those of the vertex limiter of
    fluid-sr-euler.mac (calcFluidSrPositivity) with the points in place of the vertices. q is
    concave in the state, so the chord from the cell average to a point bounds it from below, and
-   the cell average must be admissible in the metric of every point. Returns -1 (cell average
-   inadmissible at a point: nothing done), or the sum of 1 (D slopes scaled) and 2 (all slopes
-   scaled for q), 0 when untouched; the ultra-relativistic gas has the q step alone. */
+   the cell average must be admissible in the metric of every point. The nodes of a face whose
+   frames have lenr = 0 are left out: a face on an axis of the chart, which has no area and where
+   the scheme forms no state. Returns -1 (cell average inadmissible at a point: nothing done), or
+   the sum of 1 (D slopes scaled) and 2 (all slopes scaled for q), 0 when untouched; the
+   ultra-relativistic gas has the q step alone. */
 calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
   [srFlds, nf, pre, flat, varsC, bC, NC, nodes, NN, snodes, NF, pts, frames, NP, d, s, i, j, k, e, sub, x],
 
@@ -185,6 +193,7 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
   printf(fh, "  // geom:     Geometry of the ~a interior Gauss-Legendre nodes (node order of gkyl_dg_conf_nodal). ~%", NN),
   printf(fh, "  // frame_lo: [d] Frames of the ~a surface Gauss-Legendre nodes of the lower face of direction d. ~%", NF),
   printf(fh, "  // frame_up: [d] Frames of the ~a surface Gauss-Legendre nodes of the upper face of direction d. ~%", NF),
+  printf(fh, "  //           A face on an axis of the chart has frames with lenr = 0: its nodes are left out. ~%"),
   printf(fh, "  // fluid:    In/out fluid state sqrt(gamma) ~a; the slopes are scaled toward the cell averages. ~%", srEulerStateStr(isUltraRel)),
   if isUltraRel then (
     printf(fh, "  // Returns -1 (cell average inadmissible at a point: nothing done), 2 (all slopes scaled for q), ~%"),
@@ -212,11 +221,15 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
     )
   ),
   printf(fh, "  const struct gkyl_gr_face_frame *fr[~a] = {~a}; ~%", NP, simplode(frames, ", ")),
+  printf(fh, "  // The points the limiter reads: the interior nodes, and the nodes of the faces off the axes. ~%"),
+  printf(fh, "  int use[~a]; ~%", NP),
+  printf(fh, "  for (int k = 0; k < ~a; ++k) use[k] = k < ~a || fr[k]->lenr > 0.0; ~%", NP, NN),
   printf(fh, " ~%"),
   printf(fh, "  // The cell average in the frame of each point, where it must be admissible. ~%"),
   printf(fh, "  double avg_local[~a][~a], q_avg[~a]; ~%", NP, nf, NP),
   printf(fh, "  int is_adm = 1; ~%"),
   printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NP),
+  printf(fh, "    if (!use[k]) continue; ~%"),
   printf(fh, "    ~a_frame_rot_to_local(fr[k]->tau1, fr[k]->tau2, fr[k]->norm, avg, avg_local[k]); ~%", pre),
   printf(fh, "    q_avg[k] = ~a_q(avg_local[k]); ~%", flat),
   printf(fh, "    is_adm = is_adm && q_avg[k] > 0.0; ~%"),
@@ -241,7 +254,7 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
     printf(fh, "  double theta = 1.0; ~%"),
     printf(fh, "  const double d_min = eps*avg[0]; ~%"),
     printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NP),
-    printf(fh, "    if (pt[k][0] < d_min) theta = fmin(theta, (avg[0] - d_min)/(avg[0] - pt[k][0])); ~%"),
+    printf(fh, "    if (use[k] && pt[k][0] < d_min) theta = fmin(theta, (avg[0] - d_min)/(avg[0] - pt[k][0])); ~%"),
     printf(fh, "  } ~%"),
     printf(fh, "  if (theta < 1.0) { ~%"),
     printf(fh, "    for (int i = 1; i < ~a; ++i) D[i] *= theta; ~%", NC),
@@ -260,6 +273,7 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
     printf(fh, "  theta = 1.0; ~%")
   ),
   printf(fh, "  for (int k = 0; k < ~a; ++k) { ~%", NP),
+  printf(fh, "    if (!use[k]) continue; ~%"),
   printf(fh, "    const double *avg_k = avg_local[k]; ~%"),
   printf(fh, "    const double q_min = eps*q_avg[k]; ~%"),
   printf(fh, "    double pt_local[~a]; ~%", nf),
