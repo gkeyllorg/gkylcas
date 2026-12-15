@@ -27,8 +27,13 @@
      largest over the nodes of (2p+1) max(rjac_l, rjac_r) lenr s / dx, with s the largest
      absolute speed of the solver at the node.
    - euler_mapped_edge_flux_surf: the same flux on a face of an edge of the domain, between the
-     trace of the boundary cell and its exterior state: that trace with its normal momentum
-     times ext_sign in the frame of the node (+1: a copy; -1: the reflection of a wall).
+     trace of the boundary cell and the exterior state. The exterior state at a node is the trace
+     of the boundary cell at the same node of its face on the side ext_side, divided by the trace
+     of the projection of J there and taken to the frame of the node of the edge with its
+     components as they are, with its normal momentum times ext_sign. A copy takes the face
+     opposite to the edge and +1: the state that the expansion of the boundary cell, copied into
+     the ghost cell, has at the edge on a uniform grid. The reflection of a wall takes the face of
+     the edge and -1.
    - euler_mapped_wall_flux: the flux of an absorbing wall on a face of an edge of the domain,
      that of the particles of the local Maxwellian of the boundary cell that move toward the
      wall (gkyl_euler_frame_split_flux, gkyl_iso_euler_frame_split_flux), as euler_wall_flux
@@ -390,11 +395,14 @@ calcEulerMappedFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) 
 
 /* Traces of the boundary cell at the nodes of a face of an edge: the even part of its expansion
    in the direction of the face plus es (-1: lower edge, +1: upper edge) times the odd part,
-   q[i][k] for node i and component k. */
-printEulerMappedEdgeTraces(fh, cdim, cv, surfVars, surfNodes, bC, numEq) := block(
-  [numNodes, k, i, fld_e, up_e, lo_e, even_n, odd_n],
+   q[i][k] for node i and component k. With isExt, also those at the nodes of its face on the
+   side es_ext, q_ext[i][k]. */
+printEulerMappedEdgeTraces(fh, cdim, cv, surfVars, surfNodes, bC, numEq, isExt) := block(
+  [numNodes, k, i, t, fld_e, up_e, lo_e, even_n, odd_n, traces],
   numNodes : length(surfNodes),
-  printf(fh, "  double q[~a][~a]; ~%", numNodes, numEq),
+  traces : if isExt then [["q", "es"], ["q_ext", "es_ext"]] else [["q", "es"]],
+  for t in traces do
+    printf(fh, "  double ~a[~a][~a]; ~%", t[1], numNodes, numEq),
   for k : 1 thru numEq do (
     fld_e : doExpand1(eval_string(sconcat(eulerFlds[k], "_skin")), bC),
     up_e : subst(cv=1, fld_e),
@@ -402,8 +410,9 @@ printEulerMappedEdgeTraces(fh, cdim, cv, surfVars, surfNodes, bC, numEq) := bloc
     even_n : if cdim = 1 then [(up_e+lo_e)/2] else evAtNodes((up_e+lo_e)/2, surfNodes, surfVars),
     odd_n : if cdim = 1 then [(up_e-lo_e)/2] else evAtNodes((up_e-lo_e)/2, surfNodes, surfVars),
     for i : 1 thru numNodes do (
-      printf(fh, "  q[~a][~a] = (~a)+es*(~a); ~%", i-1, k-1, float(expand(even_n[i])),
-        float(expand(odd_n[i])))
+      for t in traces do
+        printf(fh, "  ~a[~a][~a] = (~a)+~a*(~a); ~%", t[1], i-1, k-1, float(expand(even_n[i])),
+          t[2], float(expand(odd_n[i])))
     ),
     flush_output(fh)
   ),
@@ -411,9 +420,9 @@ printEulerMappedEdgeTraces(fh, cdim, cv, surfVars, surfNodes, bC, numEq) := bloc
 )$
 
 /* Flux of a face on an edge of the domain along direction dir. isWall = false: the numerical
-   flux between the trace of the boundary cell and its exterior state,
-   euler_mapped_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, edge_sign, ext_sign,
-   fluid_skin, flux). isWall = true: the flux of an absorbing wall,
+   flux between the trace of the boundary cell and the exterior state,
+   euler_mapped_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, map_ext, edge_sign,
+   ext_side, ext_sign, fluid_skin, flux). isWall = true: the flux of an absorbing wall,
    euler_mapped_wall_flux<dir>_<c>x_<basis>_p1(gas_gamma, dx, frame, map, edge_sign, fluid_skin,
    flux_wall) (the thermal speed vt for the isothermal gas). */
 calcEulerMappedEdgeFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso, isWall) := block(
@@ -444,17 +453,24 @@ calcEulerMappedEdgeFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso, 
       printf(fh, "  // gas_gamma:  Adiabatic index.~%")
   ) else (
     printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx,
-    const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign,
-    double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%", funcNm, parType),
+    const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map,
+    const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign,
+    const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%", funcNm, parType),
     printf(fh, "  // par:        Riemann solver and ~a.~%", if isIso then "thermal speed" else "adiabatic index")
   ),
   printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
   printEulerMappedFaceGeomComments(fh, numNodes, "rjac[0] of the cell left of the face, rjac[1] of the cell right of it"),
+  if not isWall then (
+    printf(fh, "  // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell~%"),
+    printf(fh, "  //             on its side ext_side.~%")
+  ),
   printf(fh, "  // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
   printf(fh, "  //             the upper edge (the boundary cell is left of it).~%"),
   if not isWall then (
-    printf(fh, "  // ext_sign:   Sign of the normal momentum of the exterior state (+1: a copy of the trace of~%"),
-    printf(fh, "  //             the boundary cell; -1: its reflection in a wall).~%")
+    printf(fh, "  // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower~%"),
+    printf(fh, "  //             face; +1: its upper face).~%"),
+    printf(fh, "  // ext_sign:   Factor of the normal momentum of the exterior state (-1: the reflection in a~%"),
+    printf(fh, "  //             wall).~%")
   ),
   printf(fh, "  // fluid_skin: ~a, Fluid state of the boundary cell (momentum~%", eulerMappedStateStr(isIso)),
   printf(fh, "  //             with the index down in the basis of the chart).~%"),
@@ -467,13 +483,19 @@ calcEulerMappedEdgeFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso, 
   printf(fh, "  // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the~%"),
   printf(fh, "  // upper edge.~%"),
   printf(fh, "  const int side = (1 - edge_sign)/2; ~%"),
+  if not isWall then (
+    printf(fh, "  // The same for the face of the exterior trace: rjac[1] on the lower face of the cell, rjac[0]~%"),
+    printf(fh, "  // on its upper face.~%"),
+    printf(fh, "  const double es_ext = ext_side; ~%"),
+    printf(fh, "  const int side_ext = (1 - ext_side)/2; ~%")
+  ),
   printf(fh, "~%"),
   for k : 1 thru numEq do (
     printf(fh, "  const double *~a_skin = &fluid_skin[~a]; ~%", eulerFlds[k], (k-1)*NC)
   ),
   printf(fh, "~%"),
 
-  printEulerMappedEdgeTraces(fh, cdim, cv, surfVars, surfNodes, bC, numEq),
+  printEulerMappedEdgeTraces(fh, cdim, cv, surfVars, surfNodes, bC, numEq, not isWall),
 
   /* Flux at each node in the frame of the node, returned to the basis of the chart:
      flux_n[k][i] for component k and node i. */
@@ -481,11 +503,19 @@ calcEulerMappedEdgeFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso, 
   printf(fh, "  double rate = 0.0; ~%"),
   printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
   printf(fh, "    const double rjac = map[i].rjac[side]; ~%"),
+  if not isWall then
+    printf(fh, "    const double rjac_ext = map_ext[i].rjac[side_ext]; ~%"),
   printf(fh, "    double q_local[~a], fhat_local[~a], fhat[~a], conorm[3], cotau1[3], cotau2[3]; ~%", numEq, numEq, numEq),
+  if not isWall then
+    printf(fh, "    double q_ext_local[~a]; ~%", numEq),
   printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", numEq),
   printf(fh, "      q[i][k] *= rjac; ~%"),
+  if not isWall then
+    printf(fh, "      q_ext[i][k] *= rjac_ext; ~%"),
   printf(fh, "    } ~%"),
   printf(fh, "    ~a_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", frameHd),
+  if not isWall then
+    printf(fh, "    ~a_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); ~%", frameHd),
   if isWall then (
     printf(fh, "    ~a_split_flux(~a, es, q_local, fhat_local); ~%", frameHd, param),
     printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", numEq),
@@ -494,7 +524,7 @@ calcEulerMappedEdgeFluxInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso, 
     printf(fh, "    rate = fmax(rate, rjac*frame[i].lenr*~a_max_abs_speed(~a, q_local)); ~%", frameHd, param)
   ) else (
     printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, par->~a, frame[i].lenr, edge_sign, ext_sign, ~%", frameHd, param),
-    printf(fh, "      q_local, fhat_local); ~%"),
+    printf(fh, "      q_local, q_ext_local, fhat_local); ~%"),
     printf(fh, "    rate = fmax(rate, rjac*s); ~%")
   ),
   printf(fh, "    gkyl_gr_metric_point_recip_triple(frame[i].norm, frame[i].tau1, frame[i].tau2, conorm, cotau1, cotau2); ~%"),

@@ -27,8 +27,12 @@
      returns the CFL rate of the interface, the largest over the nodes of
      (2p+1) max(rjac_l, rjac_r) s / dx, with s the largest |lenr lambda - shift| of the node.
    - gr_euler_mapped_edge_flux_surf: the same flux on a face of an edge of the domain, between the
-     trace of the boundary cell and its exterior state: that trace with its normal momentum times
-     ext_sign in the frame of the node (+1: a copy; -1: its mirror image).
+     trace of the boundary cell and the exterior state. The exterior state at a node is the trace
+     of the boundary cell at the same node of its face on the side ext_side, divided by the trace
+     of the projection of J there and taken to the frame of the node of the edge with its
+     components as they are (the momentum with the index down in the basis of the chart), with its
+     normal momentum times ext_sign. A copy takes the face opposite to the edge and +1, a
+     reflecting edge the face of the edge and -1.
 
    The surface increments of a cell from the stored fluxes are those of the special relativistic
    kernels (sr_euler_surf, sr_ultra_rel_euler_surf) with the unit Jacobian of the identity
@@ -271,13 +275,13 @@ calcGrEulerMappedFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
 )$
 
 /* Flux of a face on an edge of the domain along direction dir, between the trace of the boundary
-   cell and its exterior state:
-   gr_euler_mapped_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, edge_sign, ext_sign,
-   fluid_skin, flux). The trace of the boundary cell on the face is the even part of the
-   expansion along dir plus edge_sign times its odd part. */
+   cell and the exterior state:
+   gr_euler_mapped_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, map_ext, edge_sign,
+   ext_side, ext_sign, fluid_skin, flux). The trace of the boundary cell on one of its faces is the
+   even part of the expansion along dir plus the side of the face (-1 or +1) times its odd part. */
 calcGrEulerMappedEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   [srFlds, nf, pre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf,
-   basisStr, k, i, fld_e, up_e, lo_e, even_n, odd_n],
+   basisStr, k, i, t, traces, fld_e, up_e, lo_e, even_n, odd_n],
 
   srFlds : srEulerFlds(isUltraRel),
   nf : length(srFlds),
@@ -298,18 +302,23 @@ calcGrEulerMappedEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := bl
   if cdim > 1 then
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim),
   printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, ~%", funcNm, parType),
-  printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, int edge_sign, ~%"),
-  printf(fh, "  double ext_sign, const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
+  printf(fh, "  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign, ~%"),
+  printf(fh, "  const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%"),
   if isUltraRel then
     printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the face.~%")
   else
     printf(fh, "  // par:        Riemann solver and equation of state of the flux at the face.~%"),
   printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
   printGrEulerMappedFaceGeomComments(fh, numNodes, "rjac[0] of the cell left of the face, rjac[1] of the cell right of it"),
+  printf(fh, "  // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell~%"),
+  printf(fh, "  //             on its side ext_side.~%"),
   printf(fh, "  // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
   printf(fh, "  //             the upper edge (the boundary cell is left of it).~%"),
-  printf(fh, "  // ext_sign:   Sign of the normal momentum of the exterior state (+1: a copy of the trace of~%"),
-  printf(fh, "  //             the boundary cell; -1: its mirror image in the frame of the face).~%"),
+  printf(fh, "  // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower~%"),
+  printf(fh, "  //             face; +1: its upper face).~%"),
+  printf(fh, "  // ext_sign:   Factor of the normal momentum of the exterior state (-1: the mirror image in~%"),
+  printf(fh, "  //             the frame of the face).~%"),
   printf(fh, "  // fluid_skin: ~a, Fluid state of the boundary cell (momentum~%", grEulerMappedStateStr(isUltraRel)),
   printf(fh, "  //             with the index down in the basis of the chart).~%"),
   printf(fh, "  // flux:       Output surface expansion of the flux, along the direction of the grid~%"),
@@ -320,21 +329,30 @@ calcGrEulerMappedEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := bl
   printf(fh, "  // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the~%"),
   printf(fh, "  // upper edge.~%"),
   printf(fh, "  const int side = (1 - edge_sign)/2; ~%"),
+  printf(fh, "  // The same for the face of the exterior trace: rjac[1] on the lower face of the cell, rjac[0]~%"),
+  printf(fh, "  // on its upper face.~%"),
+  printf(fh, "  const double es_ext = ext_side; ~%"),
+  printf(fh, "  const int side_ext = (1 - ext_side)/2; ~%"),
   printf(fh, "~%"),
   for k : 1 thru nf do
     printf(fh, "  const double *~a_skin = &fluid_skin[~a]; ~%", srFlds[k], (k-1)*NC),
   printf(fh, "~%"),
 
-  /* Traces of the boundary cell at the nodes of the face. */
-  printf(fh, "  double q[~a][~a]; ~%", numNodes, nf),
+  /* Traces of the boundary cell at the nodes of the face (q) and of the face of the exterior
+     trace (q_ext). */
+  traces : [["q", "es"], ["q_ext", "es_ext"]],
+  for t in traces do
+    printf(fh, "  double ~a[~a][~a]; ~%", t[1], numNodes, nf),
   for k : 1 thru nf do (
     fld_e : doExpand1(eval_string(sconcat(srFlds[k], "_skin")), bC),
     up_e : subst(cv=1, fld_e),
     lo_e : subst(cv=-1, fld_e),
     even_n : if cdim = 1 then [(up_e+lo_e)/2] else evAtNodes((up_e+lo_e)/2, surfNodes, surfVars),
     odd_n : if cdim = 1 then [(up_e-lo_e)/2] else evAtNodes((up_e-lo_e)/2, surfNodes, surfVars),
-    for i : 1 thru numNodes do
-      printf(fh, "  q[~a][~a] = (~a)+es*(~a); ~%", i-1, k-1, float(expand(even_n[i])), float(expand(odd_n[i]))),
+    for i : 1 thru numNodes do (
+      for t in traces do
+        printf(fh, "  ~a[~a][~a] = (~a)+~a*(~a); ~%", t[1], i-1, k-1, float(expand(even_n[i])), t[2], float(expand(odd_n[i])))
+    ),
     flush_output(fh)
   ),
   printf(fh, "~%"),
@@ -345,13 +363,16 @@ calcGrEulerMappedEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := bl
   printf(fh, "  double rate = 0.0; ~%"),
   printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
   printf(fh, "    const double rjac = map[i].rjac[side]; ~%"),
-  printf(fh, "    double q_local[~a], fhat_local[~a], fhat[~a]; ~%", nf, nf, nf),
+  printf(fh, "    const double rjac_ext = map_ext[i].rjac[side_ext]; ~%"),
+  printf(fh, "    double q_local[~a], q_ext_local[~a], fhat_local[~a], fhat[~a]; ~%", nf, nf, nf, nf),
   printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
   printf(fh, "      q[i][k] *= rjac; ~%"),
+  printf(fh, "      q_ext[i][k] *= rjac_ext; ~%"),
   printf(fh, "    } ~%"),
   printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", pre),
+  printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); ~%", pre),
   printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, ~a, frame[i].lenr, frame[i].shift[0], ~%", pre, eosArg),
-  printf(fh, "      edge_sign, ext_sign, q_local, fhat_local); ~%"),
+  printf(fh, "      edge_sign, ext_sign, q_local, q_ext_local, fhat_local); ~%"),
   printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
   printf(fh, "    ~a_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); ~%", pre),
   printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
