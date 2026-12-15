@@ -25,7 +25,16 @@
 
    (k_e = -K w_e - (b.grad xi) w_e^2 the known part of alpha; upper edge: wf = 1, wu = 0 when
    S_L > 0 (outflow); wf = wu = 0 when S_R <= 0; otherwise wf = S_R/(S_R - S_L),
-   wu = -S_L S_R/(S_R - S_L); the lower edge mirrored). K_e and g_e are constructed as on the interior
+   wu = -S_L S_R/(S_R - S_L); the lower edge mirrored). The fan is first widened on both sides by
+   the margin m = PKPM_CLOSURE_FAN_TOL (1e-8) times the speed scale of the node: the bound of the
+   w-flux speed at |w| <= W = max(|w_lo|, |w_up|) with the previous closures, plus the scale of the
+   speeds of the closures that the right-hand sides call for (pkpm_vars_closure_speed_scale). Unlike
+   the interior w faces, g_e multiplies the closures being solved for, so a weight decided by speeds
+   at round-off (a degenerate fan: zero previous closures, as at the first stage, in a uniform plasma
+   with constant b) would enter the closures at the size of the edge traces. Wider bounds are still
+   HLL bounds, and with them wf changes by at most (|dS_L| + |dS_R|)/(2 m) for changes dS_L, dS_R of
+   the speeds: speeds well below m give wf -> 1/2, wu -> -+m/2 (lower, upper edge), whatever their
+   round-off. K_e and g_e are constructed as on the interior
    w faces (pkpm-vel-flux-surf.mac): at the pkpmVelFluxNumPts^cdim w-face nodes, from the raw w-flux
    values of the build (gkyl_pkpm_harm_slots.h) and the node functions of gkyl_pkpm_harm_coeffs.h,
    and projected onto p=1 (5 points per direction: exact where the edge is pure outflow, where
@@ -158,15 +167,22 @@ calcPKPMVarsClosure(fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "// Kn, gn: output [e][block][node]; Kn may alias un (node n reads and writes only its own entries). ~%"),
   printf(fh, "// kw_rest: output [4]: the coefficient -K of w in the w-flux speed and the coefficients of the ~%"),
   printf(fh, "//          rest of its bound (pkpm_harm_node_speed_rest_coeffs). ~%"),
+  printf(fh, "// s_cell: the scale of the speeds of the new closures of the cell (pkpm_vars_closure_speed_scale). ~%"),
   printf(fh, "GKYL_CU_DH void ~a_wnode(int n, double w_lo, double w_up, double jlo_inv, double jup_inv,
-  const double *wn, const double *un, const double *fld, double *Kn, double* GKYL_RESTRICT gn,
-  double* GKYL_RESTRICT kw_rest) ~%{ ~%", funcNm),
+  double s_cell, const double *wn, const double *un, const double *fld, double *Kn,
+  double* GKYL_RESTRICT gn, double* GKYL_RESTRICT kw_rest) ~%{ ~%", funcNm),
   printf(fh, "  const double *th_n = &fld[0], *b0_n = &fld[~a], *b1_n = &fld[~a], *b2_n = &fld[~a]; ~%", NF, 2*NF, 3*NF),
   printf(fh, "  const double *a0_n = &fld[~a], *ch_n = &fld[~a]; ~%", 4*NF, 5*NF),
   printf(fh, "  double nv[PKPM_HS_NODE_NV]; ~%"),
   pkpmEmitWNodeFill(fh, "  ", "nv"),
   printf(fh, "  kw_rest[0] = nv[PKPM_HS_KW]; ~%"),
   printf(fh, "  pkpm_harm_node_speed_rest_coeffs(nv, &kw_rest[1]); ~%"),
+  printf(fh, "  // the margin of the edge fans: PKPM_CLOSURE_FAN_TOL of the speed scale of the node, the bound ~%"),
+  printf(fh, "  // of the w-flux speed at |w| <= max(|w_lo|, |w_up|) with the previous closures plus s_cell ~%"),
+  printf(fh, "  const double w_max = fmax(fabs(w_lo), fabs(w_up)); ~%"),
+  printf(fh, "  double rate_prev[3]; ~%"),
+  printf(fh, "  pkpm_vars_closure_node_rate(kw_rest, nv[PKPM_HS_NODE_A0], nv[PKPM_HS_NODE_CH], rate_prev); ~%"),
+  printf(fh, "  const double fan_margin = PKPM_CLOSURE_FAN_TOL*(s_cell + rate_prev[0] + (rate_prev[1] + rate_prev[2]*w_max)*w_max); ~%"),
   printf(fh, "  for (int e = 0; e < 2; ++e) { ~%"),
   printf(fh, "    const double w = e == 0 ? w_lo : w_up; ~%"),
   printf(fh, "    double U[8], T[8], lo, hi; ~%"),
@@ -175,7 +191,9 @@ calcPKPMVarsClosure(fh, funcNm, cdim, basisFun, polyOrder) := block(
   printf(fh, "    pkpm_harm_node_bounds(nv, w, &lo, &hi); ~%"),
   printf(fh, "    const double k = pkpm_harm_node_alpha_k(nv, w); ~%"),
   printf(fh, "    const double ap = nv[PKPM_HS_NODE_A0] + nv[PKPM_HS_NODE_CH]*w + k; ~%"),
-  printf(fh, "    const double sl = ap + lo, sr = ap + hi; ~%"),
+  printf(fh, "    // the fan widened by the margin on both sides (still HLL bounds): speeds below the margin, ~%"),
+  printf(fh, "    // round-off of a degenerate fan, give wf -> 1/2 instead of a weight decided by round-off ~%"),
+  printf(fh, "    const double sl = ap + lo - fan_margin, sr = ap + hi + fan_margin; ~%"),
   printf(fh, "    // the HLL flux against the empty exterior (below the lower edge, above the upper one): ~%"),
   printf(fh, "    // wf (alpha U + T(U)) + wu U ~%"),
   printf(fh, "    double wf = 0.0, wu = 0.0; ~%"),
@@ -363,10 +381,12 @@ calcPKPMVarsClosure(fh, funcNm, cdim, basisFun, polyOrder) := block(
   for i : 1 thru 3 do printf(fh, "  ~a(&bvar[~a], &fld[~a]); ~%", p1fn, (i-1)*NC, i*NF),
   printf(fh, "  ~a(alpha_0_prev, &fld[~a]); ~%", p1fn, 4*NF),
   printf(fh, "  ~a(c_h_prev, &fld[~a]); ~%", p1fn, 5*NF),
+  printf(fh, "  // the scale of the speeds of the new closures (the margin of the edge fans) ~%"),
+  printf(fh, "  const double s_cell = pkpm_vars_closure_speed_scale(~a, fmax(fabs(w_lo), fabs(w_up)), norm_moms, rhs_moms); ~%", NC),
   printf(fh, "  // the edge fluxes' parts at the w-face nodes and their p=1 projections [K, g][e][block] ~%"),
   printf(fh, "  double Kn[~a], gn[~a], kw_rest[~a][4]; ~%", 16*NF, 16*NF, NF),
   printf(fh, "  for (int n = 0; n < ~a; ++n) ~%", NF),
-  printf(fh, "    ~a_wnode(n, w_lo, w_up, jlo_inv, jup_inv, wn, un, fld, Kn, gn, kw_rest[n]); ~%", funcNm),
+  printf(fh, "    ~a_wnode(n, w_lo, w_up, jlo_inv, jup_inv, s_cell, wn, un, fld, Kn, gn, kw_rest[n]); ~%", funcNm),
   printf(fh, "  double KG[~a]; ~%", 32*NC),
   printf(fh, "  for (int j = 0; j < 16; ++j) { ~%"),
   printf(fh, "    ~a_prj(&Kn[j*~a], &KG[j*~a]); ~%", funcNm, NF, NC),
