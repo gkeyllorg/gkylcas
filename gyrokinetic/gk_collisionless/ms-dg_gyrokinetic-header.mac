@@ -53,6 +53,13 @@ printPrototypes() := block([],
             const double *bmag, const double *phi,
             const double *dualcurlbhatoverB, const double *B3overB, const double* bioverJB,
             const double *fin, double* GKYL_RESTRICT out); ~%", c, v, bName[bInd], polyOrder),
+          if polyOrder = 1 then (
+            printf(fh, "GKYL_CU_DH double dg_gyrokinetic_deltaf_vol_~ax~av_~a_p~a(const double *w, const double *dxv,
+            const double *vmap, const double *vmapSq, const double q_, const double m_,
+            const double *bmag, const double *phi,
+            const double *dualcurlbhatoverB, const double *B3overB, const double* bioverJB,
+            const double nonlin_fac, const double *f0, const double *fin, double* GKYL_RESTRICT out); ~%", c, v, bName[bInd], polyOrder)
+          ),
   
           for surfDir : 1 thru c+1 do (
             if surfDir<=c then (

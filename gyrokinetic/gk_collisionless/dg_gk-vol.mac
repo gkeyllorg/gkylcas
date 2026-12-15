@@ -10,11 +10,42 @@ load("gyrokinetic/utilities_gyrokinetic.mac")$
 load("util_maxima/utilities.mac")$
 fpprec : 24$
 
-buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) := block(
+gkVolWriteHamil(fh, hamilIn_e, hamilCvar, varsP, bP) := block(
+  [hamil_c,replaceList],
+  /* Project a Hamiltonian onto the phase-space basis, write its coefficients to the C
+     array hamilCvar, and return its expansion in terms of the nonzero elements of that
+     array. */
+  hamil_c : calcInnerProdList(varsP, 1, bP, hamilIn_e),
+  printf(fh, "  double ~a[~a] = {0.}; ~%", hamilCvar, length(bP)),
+  replaceList : [wvpar^2=wvparSq, rdvpar2^2=rdvpar2Sq, rdx2^2=rdx2Sq, m_^2=mSq, q_^2=qSq],
+  writeCExprsNoExpand1(hamilCvar, gcfac(float(expand(subst(replaceList, hamil_c))))),
+  printf(fh, "~%"),
+  flush_output(fh),
+  return(makelistNoZeros1(hamil_c, hamilCvar) . bP)
+)$
+
+gkVolWriteAlpha(fh, alphaIn_c, alphaLabel, replaceLists, clst) := block(
+  [alpha_c,i],
+  /* Write the coefficients of a phase-space speed to the C array alphaLabel, and
+     return the list of its nonzero elements. */
+  printf(fh, "  double ~a[~a] = {0.}; ~%", alphaLabel, length(alphaIn_c)),
+  alpha_c : alphaIn_c,
+  for i : 1 thru length(replaceLists) do (
+    alpha_c : subst(replaceLists[i], alpha_c)
+  ),
+  writeCExprsCollect1(alphaLabel, alpha_c, clst),
+  printf(fh, "~%"),
+  flush_output(fh),
+  return(makelistNoZeros1(alpha_c, alphaLabel))
+)$
+
+buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by, deltaf) := block(
   [pDim,varsC,bC,varsP,bP,varsV,vSub,numC,numP,varLabel,d,rdx2vec,rdv2vec,allVarLabelsC,
    bmagBasis,ignoreVars,inFlds_e,cmag_e,b_x_e,b_y_e,b_z_e,jacobTotInv_e,vmap_e,BstardBmag_e,
    hamil_e,pbAuxFlds,alphaSum_e,vd,dir,dirLabel,wDir,rdDirVar2,vmap_prime_fac,dirVar,
-   dirVar_phys,alpha_e,alpha_c,alphaLabel,alphaNoZero_c,alphaDotGradBasis_e,f_e,volTerm_c, dH_dz_e, alphaJf_e, Jf_e, replaceListHamil, replaceListVpar,hamil2_c,isqlist,mvpar_e,mvparsq_e],
+   dirVar_phys,alpha_e,alpha_c,alphaLabel,alphaNoZero_c,alphaDotGradBasis_e,f_e,volTerm_c, dH_dz_e, alphaJf_e, Jf_e, replaceListHamil, replaceListVpar,hamil2_c,isqlist,mvpar_e,mvparsq_e,
+   hamil0_e,hamil1_e,hamilSqCvar,alpha0_c,alpha1_c,alpha0Label,alpha1Label,alpha0NoZero_c,alpha1NoZero_c,
+   alpha1_e,Jf0_e,replaceLists,i],
 
   kill(varsC,varsP,bC,bP),
   pDim : cdim+vdim,
@@ -28,7 +59,8 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
   printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *vmap, const double *vmapSq,
     const double q_, const double m_, const double *bmag, const double *phi,
     const double *dualcurlbhatoverB, const double *B3overB, const double *bioverJB,
-    const double *fin, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+    ~aconst double *fin, double* GKYL_RESTRICT out) ~%{ ~%", funcNm,
+    if deltaf then "const double nonlin_fac, const double *f0, " else ""),
   printf(fh, "  // w[NDIM]: cell-center.~%"),
   printf(fh, "  // dxv[NDIM]: cell length.~%"),
   printf(fh, "  // vmap: velocity space mapping.~%"),
@@ -36,7 +68,13 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
   printf(fh, "  // q_,m_: species charge and mass.~%"),
   printf(fh, "  // bmag: magnetic field amplitude.~%"),
   printf(fh, "  // phi: electrostatic potential .~%"),
-  printf(fh, "  // fin: Distribution function.~%"),
+  if deltaf then (
+    printf(fh, "  // nonlin_fac: =1 to include the nonlinear term, =0 for the linearized equation.~%"),
+    printf(fh, "  // f0: Background distribution function.~%"),
+    printf(fh, "  // fin: Perturbed distribution function.~%")
+  ) else (
+    printf(fh, "  // fin: Distribution function.~%")
+  ),
   printf(fh, "  // out: output increment.~%"),
   printf(fh, "~%"),
 
@@ -92,22 +130,27 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
   /* Redefine vmap_prime to exploit the relationship between it and vmap. */
   vmap_prime_e : makelist(diff(vmap_e[d],varsP[cdim+d]),d,1,vdim),
 
-  /* Finally write out the hamiltonian*/
-  hamil_e : q_*phi_e + (1/2)*m_*vmapSq_e[1],
-  if vdim > 1 then ( hamil_e : hamil_e + vmap_e[2]*bmag_e ),
-  hamil_c : calcInnerProdList(varsP, 1, bP, hamil_e),
-  printf(fh, "  double hamil[~a] = {0.}; ~%", numP),
+  /* Finally write out the hamiltonian, split into the part without the potential
+     (hamil0) and the potential energy (hamil1). */
+  hamil0_e : (1/2)*m_*vmapSq_e[1],
+  if vdim > 1 then ( hamil0_e : hamil0_e + vmap_e[2]*bmag_e ),
+  hamil1_e : q_*phi_e,
+  if deltaf then (
+    /* epsPhi tags the potential so that the phase-space speed, which is affine in the
+       Hamiltonian, can be split below as alpha = alpha0 + epsPhi*alpha1. */
+    hamil0_e : gkVolWriteHamil(fh, hamil0_e, hamil0, varsP, bP),
+    hamil1_e : gkVolWriteHamil(fh, hamil1_e, hamil1, varsP, bP),
+    hamil_e  : hamil0_e + epsPhi*hamil1_e,
+    hamilSqCvar : hamil0
+  ) else (
+    hamil_e : gkVolWriteHamil(fh, hamil0_e+hamil1_e, hamil, varsP, bP),
+    hamilSqCvar : hamil
+  ),
   replaceList : [wvpar^2=wvparSq, rdvpar2^2=rdvpar2Sq, rdx2^2=rdx2Sq, m_^2=mSq, q_^2=qSq],
-  hamilCvar : eval_string(sconcat("hamil")),
-  writeCExprsNoExpand1(hamilCvar, gcfac(float(expand(subst(replaceList, hamil_c))))),
-  printf(fh, "~%"),
-  flush_output(fh),
-  hamilNoZero_c : makelistNoZeros1(hamil_c, hamilCvar),
-  /* Expand projected Hamiltonian on basis. */
-  hamil_e : hamilNoZero_c . bP,
 
   /*Expand Jf*/
   Jf_e : doExpand1(fin,bP),
+  if deltaf then ( Jf0_e : doExpand1(f0,bP) ),
 
   /* Calculate expressions for dericatives of the hamiltonian*/
   vpardim : pDim-1,
@@ -131,7 +174,7 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
   mvparsq_e : mvpar_e*mvpar_e/m_,
   isqlist : [],
   for i : 1 thru numP do (
-    if freeof(hamil[i]^2, expand(mvparsq_e)) = false then (
+    if freeof(hamilSqCvar[i]^2, expand(mvparsq_e)) = false then (
       isqlist : append(isqlist,[i])
     )
   ),
@@ -139,8 +182,8 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
   replaceListHamil : [],
   printf(fh, "  double hamil2[~a] = {0.}; ~%", length(isqlist)),
   for i : 1 thru length(isqlist) do (
-    printf(fh, "  hamil2[~a] = hamil[~a]*hamil[~a]; ~%", i-1, isqlist[i], isqlist[i]),
-    replaceListHamil : append(replaceListHamil, [hamil[isqlist[i]]^2=hamil2[i-1]])
+    printf(fh, "  hamil2[~a] = ~a[~a]*~a[~a]; ~%", i-1, hamilSqCvar, isqlist[i], hamilSqCvar, isqlist[i]),
+    replaceListHamil : append(replaceListHamil, [hamilSqCvar[isqlist[i]]^2=hamil2[i-1]])
   ),
   printf(fh, "~%"),
 
@@ -234,22 +277,40 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
     ),
 
     /* Project alpha on basis and write to array. */
-    printf(fh, "  double alpha~a[~a] = {0.}; ~%", dirLabel, numP),
     alpha_c : fullratsimp(calcInnerProdList(varsP, 1, bP, alpha_e)),
-    alpha_c : subst(replaceList, alpha_c),
-    alpha_c : subst(replaceListHamil, alpha_c),
-    alpha_c : subst(replaceListVpar, alpha_c),
-    alpha_c : subst(dvparSimp, alpha_c),
     alphaLabel : eval_string(sconcat(alpha, dirLabel)),
+    replaceLists : [replaceList, replaceListHamil, replaceListVpar, dvparSimp],
     clst : [rdx2vec, rdv2vec, m_, q_, wvpar, rdvpar2Sq,
             makelist(dxv[i-1],i,1,pDim), makelist(vmap[i-1],i,1,2*length(vmap_e[1]))],
-    writeCExprsCollect1(alphaLabel, alpha_c, clst),
-    printf(fh, "~%"),
-    flush_output(fh),
-    alphaNoZero_c : makelistNoZeros1(alpha_c, alphaLabel),
-    alpha_e       : doExpand(alphaNoZero_c, bP),
+    if deltaf then (
+      /* Split alpha = alpha0 + epsPhi*alpha1, with alpha0 the speed in the absence
+         of the potential and alpha1 that due to the potential. */
+      alpha0_c : fullratsimp(subst(epsPhi=0, alpha_c)),
+      alpha1_c : fullratsimp(diff(alpha_c, epsPhi)),
+      if not every(lambda([a], is(equal(a,0))), fullratsimp(alpha_c - alpha0_c - epsPhi*alpha1_c)) then (
+        error("buildGKVolKernel: the phase-space speed is not affine in the potential.")
+      ),
+      alpha0Label : eval_string(sconcat(alpha0, dirLabel)),
+      alpha1Label : eval_string(sconcat(alpha1, dirLabel)),
+      alpha0NoZero_c : gkVolWriteAlpha(fh, alpha0_c, alpha0Label, replaceLists, clst),
+      alpha1NoZero_c : gkVolWriteAlpha(fh, alpha1_c, alpha1Label, replaceLists, clst),
 
-    alphaJf_e : alpha_e*Jf_e,
+      /* Speed advecting the perturbation: alpha0 (linear) or alpha0+alpha1 (nonlinear). */
+      printf(fh, "  double ~a[~a] = {0.}; ~%", alphaLabel, numP),
+      writeCExprs1(alphaLabel, alpha0NoZero_c + nonlin_fac*alpha1NoZero_c),
+      printf(fh, "~%"),
+      flush_output(fh),
+      alphaNoZero_c : makelistNoZeros1(alpha0NoZero_c + nonlin_fac*alpha1NoZero_c, alphaLabel),
+      alpha_e       : doExpand(alphaNoZero_c, bP),
+      alpha1_e      : doExpand(alpha1NoZero_c, bP),
+
+      alphaJf_e : alpha_e*Jf_e + alpha1_e*Jf0_e
+    ) else (
+      alphaNoZero_c : gkVolWriteAlpha(fh, alpha_c, alphaLabel, replaceLists, clst),
+      alpha_e       : doExpand(alphaNoZero_c, bP),
+
+      alphaJf_e : alpha_e*Jf_e
+    ),
 
     printf(fh, "~%"),
     volTerm_c : fullratsimp(calcInnerProdList(varsP, 1, diff(bP,varsP[dir]), alphaJf_e)),

@@ -51,7 +51,17 @@ for bInd : 1 thru length(bName) do (
         printf(fh, "#include <gkyl_dg_gyrokinetic_kernels.h> ~%"),
 
         funcName : sconcat("dg_gyrokinetic_vol_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
-        buildGKVolKernel(fh, funcName, c, v, bName[bInd], polyOrder, bVarsList, false),
+        buildGKVolKernel(fh, funcName, c, v, bName[bInd], polyOrder, bVarsList, false, false),
+        close(fh),
+
+        /* Kernels that evolve the perturbation around a static background (delta-f). */
+        funcName : sconcat("dg_gyrokinetic_deltaf_vol_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
+        fname : sconcat("~/max-out/", funcName, ".c"),
+        disp(printf(false,"Creating volume file (delta-f): ~a",fname)),
+
+        fh : openw(fname),
+        printf(fh, "#include <gkyl_dg_gyrokinetic_kernels.h> ~%"),
+        buildGKVolKernel(fh, funcName, c, v, bName[bInd], polyOrder, bVarsList, false, true),
         close(fh),
 
         /* if cdim > 1, also generate a set of kernels for the case where there is no toroidal field (by = 0) */
@@ -63,7 +73,7 @@ for bInd : 1 thru length(bName) do (
           printf(fh, "#include <gkyl_dg_gyrokinetic_kernels.h> ~%"),
 
           funcName : sconcat("dg_gyrokinetic_no_by_vol_", c, "x", v, "v_", bName[bInd], "_p", polyOrder),
-          buildGKVolKernel(fh, funcName, c, v, bName[bInd], polyOrder, bVarsList, true),
+          buildGKVolKernel(fh, funcName, c, v, bName[bInd], polyOrder, bVarsList, true, false),
           close(fh)
         )
       )

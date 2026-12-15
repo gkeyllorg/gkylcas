@@ -43,6 +43,9 @@ byStr : ["", "no_by_"]$
 mb_bcOpt : [[false,true],[false,true],[false,true]]$
 mb_bcStr : ["", "multib_boundary_"]$
 
+/* Labels of the delta-f kernels for interior and upper-edge surfaces. */
+edgeStr : ["", "edge_"]$
+
 printPrototypes() := block([],
   for bInd : 1 thru length(bName) do (
     for c : minCdim[bInd] thru maxCdim[bInd] do (
@@ -97,6 +100,32 @@ printPrototypes() := block([],
               ~a
               const double *bmag, const double *phi, const double *JfL, const double *JfR, 
               double* GKYL_RESTRICT flux_surf); ~%", no_byStr, dirlabel, c, v, bName[bInd], polyOrder, vprimeargs, extraargs)
+          ),
+
+          /* Kernels that evolve the perturbation around a static background (delta-f). */
+          if polyOrder = 1 then (
+            for surfDir : 1 thru c do (
+              dirlabel : varsC[surfDir],
+              for edgeI : 1 thru length(edgeStr) do (
+                printf(fh, "GKYL_CU_DH double gk_collisionless_flux_deltaf_~asurf~a_~ax~av_~a_p~a(
+                  const double *w, const double *dxv,
+                  const double *vmap, const double *vmapSq, const double q_, const double m_,
+                  const struct gkyl_dg_surf_geom *dgs, const struct gkyl_gk_dg_surf_geom *gkdgs,
+                  const double *bmag, const double *jacobgeo_rat_surfL, const double *jacobgeo_rat_surfR,
+                  const double *phi, const double nonlin_fac, const double *Jf0L, const double *Jf0R,
+                  const double *JfL, const double *JfR,
+                  double* GKYL_RESTRICT flux_surf); ~%", edgeStr[edgeI], dirlabel, c, v, bName[bInd], polyOrder)
+              )
+            ),
+
+            printf(fh, "GKYL_CU_DH double gk_collisionless_flux_deltaf_surf~a_~ax~av_~a_p~a(
+              const double *w, const double *dxv,
+              const double *vmap_prime_l, const double *vmap_prime_r,
+              const double *vmap, const double *vmapSq, const double q_, const double m_,
+              const struct gkyl_dg_vol_geom *dgv, const struct gkyl_gk_dg_vol_geom *gkdgv,
+              const double *bmag, const double *phi, const double nonlin_fac,
+              const double *Jf0L, const double *Jf0R, const double *JfL, const double *JfR,
+              double* GKYL_RESTRICT flux_surf); ~%", varsV[1], c, v, bName[bInd], polyOrder)
           ),
 
           printf(fh, "~%")

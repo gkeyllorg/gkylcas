@@ -5,13 +5,67 @@ load("scifac")$
 load("gyrokinetic/utilities_gyrokinetic.mac")$
 fpprec : 24$
 
-buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no_by, edge) := block(
+gkFluxVparWriteHamil(fh, hamilIn_e, hamilCvar, varsP, bP) := block(
+  [hamil_c,replaceList],
+  /* Project a Hamiltonian onto the phase-space basis, write its coefficients to the C
+     array hamilCvar, and return its expansion in terms of the nonzero elements of that
+     array. */
+  hamil_c : calcInnerProdList(varsP, 1, bP, hamilIn_e),
+  printf(fh, "  double ~a[~a] = {0.}; ~%", hamilCvar, length(bP)),
+  replaceList : [wvpar^2=wvparSq, rdvpar2^2=rdvpar2Sq, rdx2^2=rdx2Sq, m_^2=mSq, q_^2=qSq],
+  writeCExprsNoExpand1(hamilCvar, gcfac(float(expand(subst(replaceList, hamil_c))))),
+  printf(fh, "~%"),
+  flush_output(fh),
+  return(makelistNoZeros1(hamil_c, hamilCvar) . bP)
+)$
+
+gkFluxVparHamilDerivNodes(hamil_e, varsP, vpardim, rdx2vec, surfVar, evPoint, surfNodes, surfIntVars) := block(
+  [dH_dz_nodes,i],
+  /* Derivatives of the Hamiltonian along the configuration-space and vpar directions,
+     evaluated at the nodes of the vpar surface at surfVar=evPoint. */
+  dH_dz_nodes : makelist(0, i, 1, length(varsP)),
+  for i : 1 thru vpardim do (
+    if i = vpardim then (
+      dH_dz_nodes[i] : float(evAtNodes(diff(hamil_e,varsP[i]),surfNodes,surfIntVars)),
+      dH_dz_nodes[i] : subst(surfVar=evPoint, dH_dz_nodes[i])
+    )
+    else (
+      dH_dz_nodes[i] : float(evAtNodes(diff(hamil_e*rdx2vec[i],varsP[i]),surfNodes,surfIntVars))
+    )
+  ),
+  return(dH_dz_nodes)
+)$
+
+gkFluxVparAlphaStr(cdim, no_by, dHconf_dz_nodes, dHdvpar_nodes, vmap_prime_nodes, j1index) := block(
+  [alphaStr,curvDirs,k],
+  /* String with the phase-space speed normal to a vpar surface at a surface node. It
+     is linear in the configuration-space derivatives of the Hamiltonian in
+     dHconf_dz_nodes (mirror force or parallel electric field, plus the correction from
+     the curvature in B*), where the B* correction is also proportional to dH/dvpar. */
+  alphaStr : printf(false, "-(~a)/m_/bmag_quad * B3_quad ", dHconf_dz_nodes[cdim][j1index]),
+  if no_by = false then (
+    /* Pairs of [configuration-space derivative, component of dualcurlbhat]. The 1x
+       curvature contribution is disabled to match the parallel-only configuration
+       surface flux and volume operator (it would be [[1,2]]). */
+    curvDirs : [],
+    if cdim = 3 then ( curvDirs : [[1,0],[2,1],[3,2]] ),
+    if cdim = 2 then ( curvDirs : [[1,0],[2,2]] ),
+    for k : 1 thru length(curvDirs) do (
+      alphaStr : sconcat(alphaStr, printf(false, "-(~a)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[~a]*(~a)",
+        dHconf_dz_nodes[curvDirs[k][1]][j1index], curvDirs[k][2], dHdvpar_nodes[j1index]/vmap_prime_nodes[j1index]))
+    )
+  ),
+  return(alphaStr)
+)$
+
+buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no_by, edge, deltaf) := block(
   [pDim,varsC,bC,varsP,bP,vSub,numC,numP,surfVar,varLabel,dirLabel,surfIntVars,surf_cvars,surf_vvars,
    surfIntVarsC,bSurfC,surfNodes,nodeVars,bSurf,basisNodal,configNodes,numSurfNodes,numConfigNodes,
    numVelNodes,tempVars,tempBasis,NSurfIndexing,numNodesIndexing,d,rdx2vec,rdv2vec,rdSurfVar2,
    bmagBasis,phi_e,bmag_e,vmap_e,vmapSq_e,vmap_prime_e,evPoint,hamil_e,hamil_c,replaceList,
    hamilCvar,hamilNoZero_c,JfL_e,JfR_e,JfL_c,JfR_c,JfL_nodes,JfR_nodes,vmap_prime_nodes,vpardim,
-   dH_dz_nodes,i,j,j0index,j1index,pOrderCFL,vprimeStr
+   dH_dz_nodes,i,j,j0index,j1index,pOrderCFL,vprimeStr,
+   hamil0_e,hamil1_e,dH0_dz_nodes,dH1_dz_nodes,Jf0L_e,Jf0R_e,Jf0L_nodes,Jf0R_nodes
   ],
 
   kill(varsC,varsP,bC,bP),
@@ -67,8 +121,9 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
     const double *vmap_prime_l, const double *vmap_prime_r,
     const double *vmap, const double *vmapSq, const double q_, const double m_,
     const struct gkyl_dg_vol_geom *dgv, const struct gkyl_gk_dg_vol_geom *gkdgv,
-    const double *bmag, const double *phi, const double *JfL, const double *JfR,
-    double* GKYL_RESTRICT flux_surf) ~%{ ~%", funcNm),
+    const double *bmag, const double *phi, ~aconst double *JfL, const double *JfR,
+    double* GKYL_RESTRICT flux_surf) ~%{ ~%", funcNm,
+    if deltaf then sconcat("const double nonlin_fac,", newline, "    const double *Jf0L, const double *Jf0R, ") else ""),
   printf(fh, "  // w[NDIM]: cell-center.~%"),
   printf(fh, "  // dxv[NDIM]: cell length.~%"),
   printf(fh, "  // vmap_prime_l,vmap_prime_r: velocity space mapping derivative in left and right cells.~%"),
@@ -79,8 +134,16 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
   printf(fh, "  // gkdgv: gyrokinetic volume DG geometry.~%"),
   printf(fh, "  // bmag: magnetic field amplitude.~%"),
   printf(fh, "  // phi: electrostatic potential.~%"),
-  printf(fh, "  // JfL: distribution times total jacobian in left cell.~%"),
-  printf(fh, "  // JfR: distribution times total jacobian in right cell.~%"),
+  if deltaf then (
+    printf(fh, "  // nonlin_fac: =1 to include the nonlinear term, =0 for the linearized equation.~%"),
+    printf(fh, "  // Jf0L: background distribution times total jacobian in left cell.~%"),
+    printf(fh, "  // Jf0R: background distribution times total jacobian in right cell.~%"),
+    printf(fh, "  // JfL: perturbed distribution times total jacobian in left cell.~%"),
+    printf(fh, "  // JfR: perturbed distribution times total jacobian in right cell.~%")
+  ) else (
+    printf(fh, "  // JfL: distribution times total jacobian in left cell.~%"),
+    printf(fh, "  // JfR: distribution times total jacobian in right cell.~%")
+  ),
   printf(fh, "  // flux_surf: output surface phase space flux in each direction (cdim + 1 components).~%"),
   printf(fh, "  //            Note: Each cell owns their *lower* edge surface evaluation.~%"),
   printf(fh, "~%"),
@@ -115,20 +178,17 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
     evPoint : -1
   ),
 
-  /* Finally write out the hamiltonian*/
-  hamil_e : q_*phi_e + (1/2)*m_*vmapSq_e[1],
-  if vdim > 1 then ( hamil_e : hamil_e + vmap_e[2]*bmag_e ),
-  hamil_c : calcInnerProdList(varsP, 1, bP, hamil_e),
-  printf(fh, "  double hamil[~a] = {0.}; ~%", numP),
-  replaceList : [wvpar^2=wvparSq, rdvpar2^2=rdvpar2Sq, rdx2^2=rdx2Sq, m_^2=mSq, q_^2=qSq],
-  hamilCvar : eval_string(sconcat("hamil")),
-  writeCExprsNoExpand1(hamilCvar, gcfac(float(expand(subst(replaceList, hamil_c))))),
-  printf(fh, "~%"),
-  flush_output(fh),
-  hamilNoZero_c : makelistNoZeros1(hamil_c, hamilCvar),
-  /* Expand projected Hamiltonian on basis. */
-  hamil_e : hamilNoZero_c . bP,
-  /*hamil_e : subst(surfVar=evPoint,hamil_e),*/
+  /* Finally write out the hamiltonian, split into the part without the potential
+     (hamil0) and the potential energy (hamil1). */
+  hamil0_e : (1/2)*m_*vmapSq_e[1],
+  if vdim > 1 then ( hamil0_e : hamil0_e + vmap_e[2]*bmag_e ),
+  hamil1_e : q_*phi_e,
+  if deltaf then (
+    hamil0_e : gkFluxVparWriteHamil(fh, hamil0_e, hamil0, varsP, bP),
+    hamil1_e : gkFluxVparWriteHamil(fh, hamil1_e, hamil1, varsP, bP)
+  ) else (
+    hamil_e : gkFluxVparWriteHamil(fh, hamil0_e+hamil1_e, hamil, varsP, bP)
+  ),
 
   /*fl and fr */
   JfL_e : doExpand1(JfL, bP),
@@ -146,15 +206,22 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
 
   vpardim : pDim-1,
   if vdim = 1 then ( vpardim : pDim ),
-  dH_dz_nodes : makelist(0, i, 1, pDim),  
-  for i : 1 thru vpardim do (
-    if i = vpardim then (
-      dH_dz_nodes[i] : float(evAtNodes(diff(hamil_e,varsP[i]),surfNodes,surfIntVars)),
-      dH_dz_nodes[i] : subst(surfVar=evPoint, dH_dz_nodes[i])
+  if deltaf then (
+    /* Background distribution at the surface nodes. */
+    Jf0L_e : subst(surfVar=1,doExpand1(Jf0L, bP)),
+    Jf0R_e : subst(surfVar=-1,doExpand1(Jf0R, bP)),
+    Jf0L_nodes : float(evAtNodes(Jf0L_e,surfNodes,surfIntVars)),
+    Jf0R_nodes : float(evAtNodes(Jf0R_e,surfNodes,surfIntVars)),
+
+    /* The phase-space speed alpha is affine in the Hamiltonian: alpha = alpha0 + alpha1,
+       with alpha0 due to hamil0 and alpha1 due to the potential (hamil1). */
+    dH0_dz_nodes : gkFluxVparHamilDerivNodes(hamil0_e, varsP, vpardim, rdx2vec, surfVar, evPoint, surfNodes, surfIntVars),
+    dH1_dz_nodes : gkFluxVparHamilDerivNodes(hamil1_e, varsP, vpardim, rdx2vec, surfVar, evPoint, surfNodes, surfIntVars),
+    if not every(lambda([dH], is(equal(dH,0))), flatten([dH1_dz_nodes[vpardim]])) then (
+      error("buildGKFluxVparESKernel: the potential energy must be independent of vpar.")
     )
-    else (
-      dH_dz_nodes[i] : float(evAtNodes(diff(hamil_e*rdx2vec[i],varsP[i]),surfNodes,surfIntVars))
-    )
+  ) else (
+    dH_dz_nodes : gkFluxVparHamilDerivNodes(hamil_e, varsP, vpardim, rdx2vec, surfVar, evPoint, surfNodes, surfIntVars)
   ),
 
   /* Now calculate apha at all quadrature nodes */
@@ -171,6 +238,15 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
   printf(fh, "  double JfR_quad = 0.0; ~%"),
   printf(fh, "  double Jfavg_quad = 0.0; ~%"),
   printf(fh, "  double Jfjump_quad = 0.0; ~%"),
+  if deltaf then (
+    printf(fh, "  double alpha0_quad = 0.0; ~%"),
+    printf(fh, "  double alpha1_quad = 0.0; ~%"),
+    printf(fh, "  double upw0_quad = 0.0; ~%"),
+    printf(fh, "  double Jf0L_quad = 0.0; ~%"),
+    printf(fh, "  double Jf0R_quad = 0.0; ~%"),
+    printf(fh, "  double Jf0avg_quad = 0.0; ~%"),
+    printf(fh, "  double Jf0jump_quad = 0.0; ~%")
+  ),
   printf(fh, "~%"),
 
   for i : 1 thru numConfigNodes do (
@@ -185,27 +261,15 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
       j0index : j-1+(i-1)*numVelNodes,
       j1index : j+(i-1)*numVelNodes,
       printf(fh, "~%"),
-      if no_by = true then (
-        printf(fh, "  alpha_quad = -(~a)/m_/bmag_quad * B3_quad ;~%", dH_dz_nodes[cdim][j1index])
-      ),
-      if no_by = false then (
-        printf(fh, "  alpha_quad = -(~a)/m_/bmag_quad * B3_quad ", dH_dz_nodes[cdim][j1index]),
-         if cdim = 3 then (
-           for k : 1 thru cdim do (
-             printf(fh, "-(~a)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[~a]*(~a)", dH_dz_nodes[k][j1index], k-1, dH_dz_nodes[vpardim][j1index]/vmap_prime_nodes[j1index])
-           )
-         ),
-         if cdim = 2 then (
-             printf(fh, "-(~a)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[~a]*(~a)", dH_dz_nodes[1][j1index], 0, dH_dz_nodes[vpardim][j1index]/vmap_prime_nodes[j1index]),
-             printf(fh, "-(~a)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[~a]*(~a)", dH_dz_nodes[2][j1index], 2, dH_dz_nodes[vpardim][j1index]/vmap_prime_nodes[j1index])
-         ),
-         /* The 1x curvature contribution is disabled to match the parallel-only
-            configuration surface flux and volume operator. Retain for reference.
-         if cdim = 1 then (
-             printf(fh, "-(~a)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[~a]*(~a)", dH_dz_nodes[1][j1index], 2, dH_dz_nodes[vpardim][j1index]/vmap_prime_nodes[j1index])
-         ),
-         */
-        printf(fh, ";~%")
+      if deltaf then (
+        printf(fh, "  alpha0_quad = ~a;~%", gkFluxVparAlphaStr(cdim, no_by, dH0_dz_nodes, dH0_dz_nodes[vpardim], vmap_prime_nodes, j1index)),
+        printf(fh, "  alpha1_quad = ~a;~%", gkFluxVparAlphaStr(cdim, no_by, dH1_dz_nodes, dH0_dz_nodes[vpardim], vmap_prime_nodes, j1index)),
+        printf(fh, "  alpha_quad = alpha0_quad + nonlin_fac*alpha1_quad ;~%"),
+        /* Coefficient of the jump in the background: |alpha|-|alpha0| in the nonlinear
+           case, and its linearization sgn(alpha0)*alpha1 in the linear case. */
+        printf(fh, "  upw0_quad = nonlin_fac*(fabs(alpha_quad) - fabs(alpha0_quad)) + (1.0 - nonlin_fac)*((alpha0_quad > 0.0) - (alpha0_quad < 0.0))*alpha1_quad ;~%")
+      ) else (
+        printf(fh, "  alpha_quad = ~a;~%", gkFluxVparAlphaStr(cdim, no_by, dH_dz_nodes, dH_dz_nodes[vpardim], vmap_prime_nodes, j1index))
       ),
 
       printf(fh, "~%"),
@@ -214,7 +278,15 @@ buildGKFluxVparESKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no
       printf(fh, "  JfR_quad =  (~a)/~a;~%", JfR_nodes[j1index], vmap_prime_r[surfDir-cdim-1]),
       printf(fh, "  Jfavg_quad = (JfL_quad + JfR_quad)/2.0 ;~%"),
       printf(fh, "  Jfjump_quad = (JfR_quad - JfL_quad)/2.0 ;~%"),
-      printf(fh, "  flux_surf_nodal[~a] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad ;~%", j0index)
+      if deltaf then (
+        printf(fh, "  Jf0L_quad =  (~a)/~a;~%", Jf0L_nodes[j1index], vmap_prime_l[surfDir-cdim-1]),
+        printf(fh, "  Jf0R_quad =  (~a)/~a;~%", Jf0R_nodes[j1index], vmap_prime_r[surfDir-cdim-1]),
+        printf(fh, "  Jf0avg_quad = (Jf0L_quad + Jf0R_quad)/2.0 ;~%"),
+        printf(fh, "  Jf0jump_quad = (Jf0R_quad - Jf0L_quad)/2.0 ;~%"),
+        printf(fh, "  flux_surf_nodal[~a] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad + alpha1_quad*Jf0avg_quad - upw0_quad*Jf0jump_quad ;~%", j0index)
+      ) else (
+        printf(fh, "  flux_surf_nodal[~a] = alpha_quad*Jfavg_quad - fabs(alpha_quad)*Jfjump_quad ;~%", j0index)
+      )
     ),
     printf(fh, "~%")
   ),
