@@ -48,3 +48,44 @@ expandVmapFields(varsP) := block(
 
   return([vmap_e,vmapSq_e,vmap_prime_e])
 )$
+
+gkCompactNoZeros(vals, name) := block(
+  [compact,full,k,i],
+  /* Split the list of expressions vals into the list of its nonzero elements (compact)
+     and a list as long as vals referring to them as elements of the C array name, i.e.
+     name[0], name[1], ... in the place of the nonzero elements and 0 elsewhere. Used to
+     store only the nonzero coefficients of an expansion, which reduces the stack memory a
+     kernel needs (the default stack of a GPU thread is small). */
+  compact : [],
+  full : makelist(0, i, 1, length(vals)),
+  k : 0,
+  for i : 1 thru length(vals) do (
+    if float(expand(vals[i])) # 0.0 then (
+      compact : endcons(vals[i], compact),
+      full[i] : name[k],
+      k : k+1
+    )
+  ),
+  return([compact,full])
+)$
+
+gkWriteCompact(fh, name, compact, mode, clst) := block(
+  [k,e],
+  /* Declare the C array name with as many elements as the list compact (from
+     gkCompactNoZeros) and write every element out. mode selects how expressions are
+     simplified: "gcfac", "collect" (collecting the terms in clst) or "expand". Nothing is
+     written if the list is empty. */
+  if length(compact) > 0 then (
+    printf(fh, "  double ~a[~a] = {0.}; ~%", name, length(compact)),
+    for k : 1 thru length(compact) do (
+      if mode = "gcfac" then (
+        e : gcfac(float(compact[k]))
+      ) else if mode = "collect" then (
+        e : apply(collectterms, cons(float(expand(compact[k])), clst))
+      ) else (
+        e : float(expand(compact[k]))
+      ),
+      printf(fh, "  ~a = ~a; ~%", name[k-1], e)
+    )
+  )
+)$
