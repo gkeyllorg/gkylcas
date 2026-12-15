@@ -1,7 +1,7 @@
 load("pkpm/pkpm/pkpm-harm-vol.mac")$
 load(stringproc)$
 /* Generates the first-harmonic volume kernels (see pkpm-harm-vol.mac, pkpm-harm-ops.mac): the
-   per-configuration-cell matrices pkpm_harm_mat_<c>x_ser_p1, the per-phase-cell volume terms
+   matrix of an entry of the stored operator pkpm_harm_mat_<c>x_ser_p1, the per-phase-cell volume terms
    pkpm_harm_vol_<c>x1v_ser_p1, and the header of the stored-operator layout gkyl_pkpm_harm_ops.h. */
 fh : openw("~/max-out/gkyl_pkpm_harm_ops.h")$
 writePKPMHarmOpsHeader(fh)$

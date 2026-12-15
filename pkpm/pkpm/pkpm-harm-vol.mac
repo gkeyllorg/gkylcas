@@ -10,9 +10,10 @@
 
    Two kernels, factorized like the w factors of the Vlasov kernels. The phase basis is (p=1
    configuration basis) x (orthonormal Legendre in w):
-   - pkpm_harm_mat_<c>x_ser_p1, once per configuration cell: every entry contracted with the
-     configuration triples int phi_m Q_k phi_l (int d_d phi_m Q_k phi_l / (dx_d J_d / 2) for the
-     couplings), an nc x nc matrix per entry;
+   - pkpm_harm_mat_<c>x_ser_p1, per entry of the stored operator of a configuration cell: the
+     entry contracted with the configuration triples int phi_m Q_k phi_l (int d_d phi_m Q_k phi_l
+     / (dx_d J_d / 2) for the couplings), its nc x nc matrix (one call per entry, so the threads of
+     a GPU block form the matrices of their configuration cell together);
    - pkpm_harm_vol_<c>x1v_ser_p1, per phase cell: with w = w_c + (dv/2) eta each input block is
      contracted once with the w tables int P_m (w_c + dv eta/2)^j P_l and (2/dv) int P_m' (...)^j P_l
      into configuration expansions V (the source table of power 0 is the identity, V = U, and the
@@ -60,10 +61,13 @@ pkpmHarmPattern(tr, NC) := block([nz, t],
   nz
 )$
 
-/* Per configuration cell: mat[e][mc][lc] = sum_k int phi_mc Q_k phi_lc ho[e][k] for the entries and
-   the gyration, and (2/(dx_d J_d)) sum_k int d_d phi_mc Q_k phi_lc ho[e][k] for the couplings. */
+/* Per entry e of the stored operator of a configuration cell: mat[e][mc][lc] = sum_k int phi_mc
+   Q_k phi_lc ho[e][k] for the entries and the gyration, and (2/(dx_d J_d)) sum_k int d_d phi_mc Q_k
+   phi_lc ho[e][k] for the couplings of direction d. The matrix depends on e only through its kind
+   (the entries and the gyration, then 11 couplings per direction), so the kernel holds one
+   expression list per kind, written with the coefficients ho_e of the entry. */
 calcPKPMHarmMat(fh, funcNm, cdim) := block(
-  [lb, pkC, pkbC, NC, b2, n2, ents, nent, offCf, nop, tr, trd, d, e, q, acc, t, mc, lc, dd, tt],
+  [lb, pkC, pkbC, NC, b2, n2, ents, nent, offCf, nop, tr, trd, d, acc, t, mc, lc, dd, tt],
 
   lb : loadPKPMPhaseBasis(cdim),
   pkC : copylist(lb[1]), pkbC : copylist(lb[2]),
@@ -75,27 +79,35 @@ calcPKPMHarmMat(fh, funcNm, cdim) := block(
   trd : makelist(pkpmHarmTriples(pkC, diff(pkbC, pkC[d]), b2, pkbC), d, 1, cdim),
 
   printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(const double *dxv, const double *jacob_pos, const double *ho,
+  printf(fh, "GKYL_CU_DH void ~a(int e, const double *dxv, const double *jacob_pos, const double *ho,
   double* GKYL_RESTRICT mat) ~%{ ~%", funcNm),
+  printf(fh, "  // e:         Entry of the stored operator (0 <= e < ~a). ~%", nop),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational). ~%"),
   printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal entries). ~%"),
   printf(fh, "  // ho:        Stored operator of the configuration cell (gkyl_pkpm_harm_ops.h): ~a entries of ~a modes. ~%", nop, n2),
-  printf(fh, "  // mat:       Output ~a x ~a matrix of every entry: int phi_m Q_k phi_l ho[k] (the couplings of ~%", NC, NC),
-  printf(fh, "  //            direction d: (2/(dx_d J_d)) int d_d phi_m Q_k phi_l ho[k]); structural zeros are not written. ~%"),
-  for d : 1 thru cdim do
-    printf(fh, "  const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
-  printf(fh, " ~%"),
-  for e : 0 thru nop - 1 do (
-    if e >= offCf then (dd : floor((e - offCf)/11) + 1, tt : trd[dd]) else (dd : 0, tt : tr),
+  printf(fh, "  // mat:       Output ~a x ~a matrices of the entries, of which entry e is written: int phi_m Q_k phi_l ho[e][k] ~%", NC, NC),
+  printf(fh, "  //            (the couplings of direction d: (2/(dx_d J_d)) int d_d phi_m Q_k phi_l ho[e][k]); structural ~%"),
+  printf(fh, "  //            zeros are not written. ~%"),
+  printf(fh, "  const double *ho_e = &ho[~a*e]; ~%", n2),
+  printf(fh, "  double *mat_e = &mat[~a*e]; ~%", NC*NC),
+  for dd : 0 thru cdim do (
+    if dd = 0 then (tt : tr, printf(fh, "  if (e < ~a) { ~%", offCf))
+    else (
+      tt : trd[dd],
+      if dd < cdim then printf(fh, "  } else if (e < ~a) { ~%", offCf + 11*dd)
+      else printf(fh, "  } else { ~%"),
+      printf(fh, "    const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dd-1, dd-1, 2*(dd-1))
+    ),
     acc : makelist(makelist(0, lc, 1, NC), mc, 1, NC),
     for t in tt do
-      acc[t[1]][t[3]] : acc[t[1]][t[3]] + t[4]*ho[e*n2 + t[2] - 1],
+      acc[t[1]][t[3]] : acc[t[1]][t[3]] + t[4]*ho_e[t[2] - 1],
     for mc : 1 thru NC do
       for lc : 1 thru NC do
         if acc[mc][lc] # 0 then
-          printf(fh, "  mat[~a] = ~a; ~%", (e*NC + mc - 1)*NC + lc - 1,
+          printf(fh, "    mat_e[~a] = ~a; ~%", (mc - 1)*NC + lc - 1,
             if dd > 0 then eval_string(sconcat("dx1", dd-1))*acc[mc][lc] else acc[mc][lc])
   ),
+  printf(fh, "  } ~%"),
   printf(fh, "} ~%")
 )$
 

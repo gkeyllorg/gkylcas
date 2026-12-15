@@ -23,6 +23,9 @@
      local operator at the nodes. Traces, node values and projections direction by direction.
      No time-step rate: that of the w fluxes is the column rate of the closure kernel.
 
+   Both are compositions of the stages of writePKPMVelFluxStages (one header per cdim), which the
+   device kernel of the updater runs over separate threads (rows of nodes, nodes, modes).
+
    The flux at the domain edges of velocity space is the closure's (pkpm-vars-closure.mac): the
    updater does not call the face kernel there. */
 load("core/modal-basis.mac")$
@@ -33,37 +36,19 @@ load("pkpm/pkpm/pkpm-nodal.mac")$
 load(stringproc)$
 fpprec : 24$
 
-calcPKPMVelFluxNodes(fh, funcNm, cdim) := block(
-  [lb, pkC, pkbC, NC, sOf, xw, x1, NQ, NN],
-  lb : loadPKPMPhaseBasis(cdim),
-  pkC : copylist(lb[1]), pkbC : copylist(lb[2]),
-  NC : length(pkbC),
-  sOf : pkpmP1PatternIndex(pkC, pkbC),
-  xw : gaussOrdWeight1D(pkpmVelFluxNumPts), x1 : float(xw[1]),
-  NQ : length(x1), NN : NQ^cdim,
-
-  printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%"),
-  printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%~%"),
-  pkpmEmitP1Nodes(fh, sconcat(funcNm, "_p1"), cdim, sOf, x1),
-  printf(fh, "GKYL_CU_DH void ~a(const double *wn, const double *theta, const double *bvar, const double *alpha_0,
-  const double *c_h, double* GKYL_RESTRICT nv) ~%{ ~%", funcNm),
-  printf(fh, "  // wn:      Raw w-flux values at the ~a nodes [node][PKPM_HS_W_END] (the build of the stored operator). ~%", NN),
-  printf(fh, "  // theta:   T_perp/T. ~%"),
-  printf(fh, "  // bvar:    Magnetic field unit vector [bx, by, bz]. ~%"),
-  printf(fh, "  // alpha_0: Pressure force a_P/xi. ~%"),
-  printf(fh, "  // c_h:     Heating rate. ~%"),
-  printf(fh, "  // nv:      Output node values [~a nodes][PKPM_HS_NODE_NV]. ~%", NN),
-  pkpmEmitWNodeFields(fh, sconcat(funcNm, "_p1"), NN, NC, "alpha_0", "c_h"),
-  printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", NN),
-  printf(fh, "    double *v = &nv[n*PKPM_HS_NODE_NV]; ~%"),
-  pkpmEmitWNodeFill(fh, "    ", "v"),
-  printf(fh, "  } ~%"),
-  printf(fh, "} ~%")
-)$
-
-calcPKPMVelFluxSurf(fh, funcNm, cdim) := block(
-  [lb, pkC, pkbC, pkbV, pkbP, NC, NP, vv, pidx, sOf, xw, x1, w1, NQ, NN, c],
-
+/* The stages of the two kernels below as header-static inline functions
+   (gkyl_pkpm_vel_flux_stages_<c>x1v_p1.h), shared by them and by the device kernel of the updater
+   (dg_pkpm_vel_flux_surf_cu.cu), which runs every stage over its own threads:
+     pkpm_vel_flux_p1_row_<c>x(i, f, fn): a p=1 field at the nodes of row i (pkpmEmitP1NodesRow);
+     pkpm_vel_flux_node_fields_<c>x(n, fld, nv): the node values at node n after the raw w-flux
+       values, from the fields fld = [theta, b_x, b_y, b_z, alpha_0, c][node] at the nodes;
+     pkpm_vel_flux_trace_<c>x1v(eta, jac_inv, f, t): the trace of one block at w = eta = +-1
+       divided by the Jacobian of its cell (pkpmEmitTraceEta);
+     pkpm_vel_flux_face_w_<c>x1v(vmap): w at the lower face of a velocity cell;
+     pkpm_vel_flux_prj_half_<c>x(a, v, out): the stored face-format modes of degree a in the first
+       direction of the projection of node values (pkpmEmitNodeProjRow). */
+writePKPMVelFluxStages(fh, cdim) := block(
+  [lb, pkC, pkbC, pkbV, pkbP, NC, NP, vv, pidx, sOf, xw, x1, w1, NQ, NN],
   lb : loadPKPMPhaseBasis(cdim),
   pkC : copylist(lb[1]), pkbC : copylist(lb[2]), vv : lb[3][1], pkbV : copylist(lb[4]),
   pkbP : copylist(lb[6]),
@@ -73,15 +58,81 @@ calcPKPMVelFluxSurf(fh, funcNm, cdim) := block(
   xw : gaussOrdWeight1D(pkpmVelFluxNumPts), x1 : float(xw[1]), w1 : float(xw[2]),
   NQ : length(x1), NN : NQ^cdim,
 
-  printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%"),
-  printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%~%"),
-  pkpmEmitP1Nodes(fh, sconcat(funcNm, "_p1"), cdim, sOf, x1),
+  printf(fh, "#pragma once ~%"),
+  printf(fh, "// Generated stages of the v_par flux kernels pkpm_vel_flux_nodes_~ax_ser_p1 and ~%", cdim),
+  printf(fh, "// pkpm_vel_flux_vpar_~ax1v_ser_p1 (see gkylcas/pkpm/pkpm/pkpm-vel-flux-surf.mac), header-static ~%", cdim),
+  printf(fh, "// so that the device kernel of dg_pkpm_vel_flux_surf can run each over its own threads. Nodes: ~%"),
+  printf(fh, "// ~a Gauss-Legendre points per configuration direction, row-major (the last direction fastest). ~%", NQ),
+  printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
+  printf(fh, "#include <gkyl_util.h> ~%~%"),
+  pkpmEmitP1NodesRow(fh, sconcat("pkpm_vel_flux_p1_row_", cdim, "x"), cdim, sOf, x1),
+
+  printf(fh, "// The node values nv[PKPM_HS_NODE_NV] at node n after the raw w-flux values: theta, b, alpha_0 ~%"),
+  printf(fh, "// and c from fld = [theta, b_x, b_y, b_z, alpha_0, c][~a nodes], then the w-independent part ~%", NN),
+  printf(fh, "// of the spectrum bounds. ~%"),
+  printf(fh, "GKYL_CU_DH static inline void pkpm_vel_flux_node_fields_~ax(int n, const double *fld, double* GKYL_RESTRICT nv) ~%{ ~%", cdim),
+  printf(fh, "  const double *th_n = &fld[0], *b0_n = &fld[~a], *b1_n = &fld[~a], *b2_n = &fld[~a]; ~%", NN, 2*NN, 3*NN),
+  printf(fh, "  const double *a0_n = &fld[~a], *ch_n = &fld[~a]; ~%", 4*NN, 5*NN),
+  pkpmEmitWNodeFieldFill(fh, "  ", "nv"),
+  printf(fh, "} ~%~%"),
+
+  pkpmEmitTraceEta(fh, sconcat("pkpm_vel_flux_trace_", cdim, "x1v"), pidx, pkbV, vv),
+
+  printf(fh, "// w at the lower face (eta = -1) of a velocity cell of (linear) map ~%"),
+  printf(fh, "// w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta. ~%"),
+  printf(fh, "GKYL_CU_DH static inline double pkpm_vel_flux_face_w_~ax1v(const double *vmap) ~%{ ~%", cdim),
+  printf(fh, "  return ~a*vmap[0] - ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(3/2))),
+  printf(fh, "} ~%~%"),
+
   /* the stored face format: per direction 1 for Phat_0, x/0.4 for Phat_1 (the orthonormal
      coefficient divided by (1/sqrt 2) (2 sqrt 3/5) per linear factor) */
-  printf(fh, "// Projection of node values onto the stored face format of the p=1 surface basis (gkyl order). ~%"),
-  pkpmEmitNodeProj(fh, sconcat(funcNm, "_prj"), cdim, NQ,
-    [makelist(w1[i], i, 1, NQ), makelist(w1[i]*x1[i]/0.4, i, 1, NQ)], sOf),
+  printf(fh, "// (Projection onto the stored face format of the p=1 surface basis, gkyl order.) ~%"),
+  pkpmEmitNodeProjRow(fh, sconcat("pkpm_vel_flux_prj_half_", cdim, "x"), cdim, NQ,
+    [makelist(w1[i], i, 1, NQ), makelist(w1[i]*x1[i]/0.4, i, 1, NQ)], sOf)
+)$
 
+calcPKPMVelFluxNodes(fh, funcNm, cdim) := block(
+  [lb, pkbC, NC, NQ, NN],
+  lb : loadPKPMPhaseBasis(cdim),
+  pkbC : copylist(lb[2]), NC : length(pkbC),
+  NQ : pkpmVelFluxNumPts, NN : NQ^cdim,
+
+  printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%"),
+  printf(fh, "#include <gkyl_pkpm_vel_flux_stages_~ax1v_p1.h> ~%~%", cdim),
+  printf(fh, "GKYL_CU_DH void ~a(const double *wn, const double *theta, const double *bvar, const double *alpha_0,
+  const double *c_h, double* GKYL_RESTRICT nv) ~%{ ~%", funcNm),
+  printf(fh, "  // wn:      Raw w-flux values at the ~a nodes [node][PKPM_HS_W_END] (the build of the stored operator). ~%", NN),
+  printf(fh, "  // theta:   T_perp/T. ~%"),
+  printf(fh, "  // bvar:    Magnetic field unit vector [bx, by, bz]. ~%"),
+  printf(fh, "  // alpha_0: Pressure force a_P/xi. ~%"),
+  printf(fh, "  // c_h:     Heating rate. ~%"),
+  printf(fh, "  // nv:      Output node values [~a nodes][PKPM_HS_NODE_NV]. ~%", NN),
+  printf(fh, "  double fld[~a]; ~%", 6*NN),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", NQ),
+  printf(fh, "    pkpm_vel_flux_p1_row_~ax(i, theta, &fld[0]); ~%", cdim),
+  printf(fh, "    pkpm_vel_flux_p1_row_~ax(i, &bvar[0], &fld[~a]); ~%", cdim, NN),
+  printf(fh, "    pkpm_vel_flux_p1_row_~ax(i, &bvar[~a], &fld[~a]); ~%", cdim, NC, 2*NN),
+  printf(fh, "    pkpm_vel_flux_p1_row_~ax(i, &bvar[~a], &fld[~a]); ~%", cdim, 2*NC, 3*NN),
+  printf(fh, "    pkpm_vel_flux_p1_row_~ax(i, alpha_0, &fld[~a]); ~%", cdim, 4*NN),
+  printf(fh, "    pkpm_vel_flux_p1_row_~ax(i, c_h, &fld[~a]); ~%", cdim, 5*NN),
+  printf(fh, "  } ~%"),
+  printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", NN),
+  printf(fh, "    double *v = &nv[n*PKPM_HS_NODE_NV]; ~%"),
+  printf(fh, "    for (int s = 0; s < PKPM_HS_W_END; ++s) v[s] = wn[n*PKPM_HS_W_END + s]; ~%"),
+  printf(fh, "    pkpm_vel_flux_node_fields_~ax(n, fld, v); ~%", cdim),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%")
+)$
+
+calcPKPMVelFluxSurf(fh, funcNm, cdim) := block(
+  [lb, pkbC, pkbP, NC, NP, NQ, NN],
+  lb : loadPKPMPhaseBasis(cdim),
+  pkbC : copylist(lb[2]), pkbP : copylist(lb[6]),
+  NC : length(pkbC), NP : length(pkbP),
+  NQ : pkpmVelFluxNumPts, NN : NQ^cdim,
+
+  printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%"),
+  printf(fh, "#include <gkyl_pkpm_vel_flux_stages_~ax1v_p1.h> ~%~%", cdim),
   printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *vmap,
   const double *jacob_vel_l, const double *jacob_vel_r, const double *nv,
   const double *f_l, const double *f_r, double* GKYL_RESTRICT flux) ~%{ ~%", funcNm),
@@ -94,22 +145,26 @@ calcPKPMVelFluxSurf(fh, funcNm, cdim) := block(
   printf(fh, "  //            cell below/current cell; each trace is divided by the Jacobian of its own cell. ~%"),
   printf(fh, "  // flux:      Output surface fluxes [8 blocks] on the lower w face (stored face format). ~%"),
   printf(fh, "  // (The time-step rate of the w fluxes is the column rate of the closure kernel.) ~%"),
-  printf(fh, "  const double v_face = ~a*vmap[0] - ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(3/2))),
+  printf(fh, "  const double v_face = pkpm_vel_flux_face_w_~ax1v(vmap); ~%", cdim),
   printf(fh, "  const double jl_inv = 1.0/jacob_vel_l[0], jr_inv = 1.0/jacob_vel_r[0]; ~%"),
   /* traces: f_l at its upper edge (eta = 1), f_r at its lower edge (eta = -1) */
   printf(fh, "  double tl[~a], tr[~a], ul[8][~a], ur[8][~a]; ~%", NC, NC, NN, NN),
-  for c : 0 thru 7 do (
-    pkpmEmitTrace(fh, "tl", f_l, c, 1, NP, pidx, pkbV, vv),
-    pkpmEmitTrace(fh, "tr", f_r, c, -1, NP, pidx, pkbV, vv),
-    printf(fh, "  ~a_p1(tl, ul[~a]); ~a_p1(tr, ur[~a]); ~%", funcNm, c, funcNm, c)
-  ),
-  printf(fh, "  double Fhat[8][~a]; ~%", NN),
+  printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
+  printf(fh, "    pkpm_vel_flux_trace_~ax1v(1.0, jl_inv, &f_l[c*~a], tl); ~%", cdim, NP),
+  printf(fh, "    pkpm_vel_flux_trace_~ax1v(-1.0, jr_inv, &f_r[c*~a], tr); ~%", cdim, NP),
+  printf(fh, "    for (int i = 0; i < ~a; ++i) { ~%", NQ),
+  printf(fh, "      pkpm_vel_flux_p1_row_~ax(i, tl, ul[c]); pkpm_vel_flux_p1_row_~ax(i, tr, ur[c]); ~%", cdim, cdim),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  /* the HLL flux at each node, written over the left trace */
   printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", NN),
   printf(fh, "    double U_l[8], U_r[8], Fn[8]; ~%"),
-  printf(fh, "    for (int c = 0; c < 8; ++c) { U_l[c] = jl_inv*ul[c][n]; U_r[c] = jr_inv*ur[c][n]; } ~%"),
+  printf(fh, "    for (int c = 0; c < 8; ++c) { U_l[c] = ul[c][n]; U_r[c] = ur[c][n]; } ~%"),
   printf(fh, "    pkpm_harm_node_wflux(&nv[n*PKPM_HS_NODE_NV], v_face, U_l, U_r, Fn); ~%"),
-  printf(fh, "    for (int c = 0; c < 8; ++c) Fhat[c][n] = Fn[c]; ~%"),
+  printf(fh, "    for (int c = 0; c < 8; ++c) ul[c][n] = Fn[c]; ~%"),
   printf(fh, "  } ~%"),
-  printf(fh, "  for (int c = 0; c < 8; ++c) ~a_prj(Fhat[c], &flux[c*~a]); ~%", funcNm, NC),
+  printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
+  printf(fh, "    pkpm_vel_flux_prj_half_~ax(0, ul[c], &flux[c*~a]); pkpm_vel_flux_prj_half_~ax(1, ul[c], &flux[c*~a]); ~%", cdim, NC, cdim, NC),
+  printf(fh, "  } ~%"),
   printf(fh, "} ~%")
 )$

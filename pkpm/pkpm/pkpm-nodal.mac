@@ -138,8 +138,118 @@ pkpmEmitWNodeFields(fh, p1fn, NN, NC, a0src, chsrc) := block([fl, e],
    w-independent part of the spectrum bounds. */
 pkpmEmitWNodeFill(fh, pre, v) := (
   printf(fh, "~afor (int s = 0; s < PKPM_HS_W_END; ++s) ~a[s] = wn[n*PKPM_HS_W_END + s]; ~%", pre, v),
+  pkpmEmitWNodeFieldFill(fh, pre, v)
+)$
+/* The same after the raw w-flux values. */
+pkpmEmitWNodeFieldFill(fh, pre, v) := (
   printf(fh, "~a~a[PKPM_HS_NODE_THETA] = th_n[n]; ~%", pre, v),
   printf(fh, "~a~a[PKPM_HS_NODE_B] = b0_n[n]; ~a[PKPM_HS_NODE_B + 1] = b1_n[n]; ~a[PKPM_HS_NODE_B + 2] = b2_n[n]; ~%", pre, v, v, v),
   printf(fh, "~a~a[PKPM_HS_NODE_A0] = a0_n[n]; ~a[PKPM_HS_NODE_CH] = ch_n[n]; ~%", pre, v, v),
   printf(fh, "~apkpm_harm_node_spec(~a); ~%", pre, v)
+)$
+
+/* ---- Row stages: the nodal steps split by the first direction, so that a device kernel can run
+   the rows (or modes) of many fields on separate threads. The node coordinate of the row (the mode
+   of the first direction) is a runtime argument, selected without branching from its NQ (M)
+   values; the other directions are as in pkpmEmitP1Nodes and pkpmEmitNodeProj. */
+
+/* The C expression var == 0 ? vals[1] : var == 1 ? vals[2] : ... : vals[last]. */
+pkpmSelectChain(var, vals) := block([s, k],
+  s : string(vals[length(vals)]),
+  for k : length(vals) - 1 thru 1 step -1 do s : sconcat(var, " == ", k - 1, " ? ", string(vals[k]), " : ", s),
+  s
+)$
+
+/* fname(i, f, fn): the nodes of pkpmEmitP1Nodes with index i in the first direction,
+   fn[i NR + m], m < NR = NQ^(cdim-1) (row-major in the other directions). */
+pkpmEmitP1NodesRow(fh, fname, cdim, sOf, x1) := block([NQ, NR, P1, d, radS, radD, dst, cnt, idx, dig, expr, sd, sdig, fsrc, p, k],
+  NQ : length(x1), NR : NQ^(cdim-1),
+  P1 : lambda([s, x], if s = 0 then 1/sqrt(2) else sqrt(3/2)*x),
+  printf(fh, "// The p=1 field f (gkyl basis) at the ~a Gauss-Legendre nodes of row i (index i in the first ~%", NR),
+  printf(fh, "// direction): fn[~a i + m], m < ~a, row-major in the other directions. ~%", NR, NR),
+  printf(fh, "GKYL_CU_DH static inline void ~a(int i, const double *f, double* GKYL_RESTRICT fn) ~%{ ~%", fname),
+  printf(fh, "  // Phat_1 at the node of the row (Phat_0 = 1/sqrt 2) ~%"),
+  printf(fh, "  const double p = ~a; ~%", pkpmSelectChain("i", makelist(float(P1(1, x1[k])), k, 1, NQ))),
+  for d : 0 thru cdim - 1 do (
+    /* the first direction holds the single node of the row */
+    radS : makelist(if m = 0 then 1 else if m < d then NQ else 2, m, 0, cdim-1),
+    radD : makelist(if m = 0 then 1 else if m <= d then NQ else 2, m, 0, cdim-1),
+    dst : if d = cdim - 1 then "fn" else sconcat("ev", d+1),
+    cnt : product(radD[m], m, 1, cdim),
+    if d < cdim - 1 then printf(fh, "  double ~a[~a]; ~%", dst, cnt),
+    for idx : 0 thru cnt - 1 do (
+      dig : pkpmNodalDigits(idx, radD),
+      expr : 0,
+      for sd : 0 thru 1 do (
+        sdig : copylist(dig), sdig[d+1] : sd,
+        if d = 0 then (
+          fsrc : f[sOf[1 + sum(sdig[m]*2^(m-1), m, 1, cdim)]],
+          expr : expr + (if sd = 0 then float(1/sqrt(2)) else p)*fsrc
+        ) else (
+          fsrc : arraymake(eval_string(sconcat("ev", d)), [pkpmNodalFlat(sdig, radS)]),
+          expr : expr + float(P1(sd, x1[dig[d+1] + 1]))*fsrc
+        )
+      ),
+      if d = cdim - 1 then
+        printf(fh, "  fn[~a] = ~a; ~%",
+          sconcat(if NR = 1 then "i" else sconcat(NR, "*i"), if idx > 0 then sconcat("+", idx) else ""), expr)
+      else printf(fh, "  ~a[~a] = ~a; ~%", dst, idx, expr)
+    )
+  ),
+  printf(fh, "} ~%~%")
+)$
+
+/* fname(a, v, out): the modes of pkpmEmitNodeProj of degree a in the first direction (a < M). */
+pkpmEmitNodeProjRow(fh, fname, cdim, NQ, W, omap) := block([M, d, radS, radD, src, dst, cnt, idx, dig, expr, sd, sdig, wt, k, outIdx],
+  M : length(W),
+  printf(fh, "// The modes of degree a in the first direction of the projection of the ~a node values v. ~%", NQ^cdim),
+  printf(fh, "GKYL_CU_DH static inline void ~a(int a, const double *v, double* GKYL_RESTRICT out) ~%{ ~%", fname),
+  printf(fh, "  // the weights of mode a in the first direction ~%"),
+  for sd : 0 thru NQ - 1 do
+    printf(fh, "  const double q~a = ~a; ~%", sd, pkpmSelectChain("a", makelist(float(W[k][sd + 1]), k, 1, M))),
+  for d : 0 thru cdim - 1 do (
+    /* the first direction holds the single mode a once contracted */
+    radS : makelist(if m = 0 then (if d = 0 then NQ else 1) else if m < d then M else NQ, m, 0, cdim-1),
+    radD : makelist(if m = 0 then 1 else if m <= d then M else NQ, m, 0, cdim-1),
+    src : if d = 0 then "v" else sconcat("pr", d),
+    dst : if d = cdim - 1 then "out" else sconcat("pr", d+1),
+    cnt : product(radD[m], m, 1, cdim),
+    if d < cdim - 1 then printf(fh, "  double ~a[~a]; ~%", dst, cnt),
+    for idx : 0 thru cnt - 1 do (
+      dig : pkpmNodalDigits(idx, radD),
+      expr : 0,
+      for sd : 0 thru NQ - 1 do (
+        sdig : copylist(dig), sdig[d+1] : sd,
+        wt : if d = 0 then eval_string(sconcat("q", sd)) else float(W[dig[d+1] + 1][sd + 1]),
+        expr : expr + wt*arraymake(eval_string(src), [pkpmNodalFlat(sdig, radS)])
+      ),
+      if d = cdim - 1 then (
+        /* the output index of mode a + M k1 + M^2 k2 */
+        outIdx : pkpmSelectChain("a", makelist(block([pat],
+          pat : k + sum(dig[m]*M^(m-1), m, 2, cdim),
+          if omap # [] then omap[pat + 1] else pat), k, 0, M - 1)),
+        printf(fh, "  out[~a] = ~a; ~%", outIdx, expr)
+      ) else printf(fh, "  ~a[~a] = ~a; ~%", dst, idx, expr)
+    )
+  ),
+  printf(fh, "} ~%~%")
+)$
+
+/* fname(eta, jac_inv, f, t): the trace of one block f of a phase-space distribution at w = eta = +-1,
+   divided by the velocity-space Jacobian jac_inv of its cell, as a p=1 configuration field:
+   t[lc] = jac_inv sum_lw Phat_lw(eta) f[pidx[lc][lw]] (Phat_lw(-1) = (-1)^lw Phat_lw(1)). */
+pkpmEmitTraceEta(fh, fname, pidx, pkbV, vv) := block([lc, lw, expr, up, lo],
+  printf(fh, "// The trace of one block f at w = eta = +-1 divided by the Jacobian of its cell (p=1 field). ~%"),
+  printf(fh, "GKYL_CU_DH static inline void ~a(double eta, double jac_inv, const double *f, double* GKYL_RESTRICT t) ~%{ ~%", fname),
+  for lc : 1 thru length(pidx) do (
+    expr : 0,
+    for lw : 1 thru length(pkbV) do (
+      up : float(subst(vv = 1, pkbV[lw])), lo : float(subst(vv = -1, pkbV[lw])),
+      if abs(lo - up) < 1.0e-14 then expr : expr + up*f[pidx[lc][lw]]
+      else if abs(lo + up) < 1.0e-14 then expr : expr + up*eta*f[pidx[lc][lw]]
+      else error("pkpmEmitTraceEta: a velocity basis function of no parity", lw)
+    ),
+    printf(fh, "  t[~a] = jac_inv*(~a); ~%", lc - 1, expr)
+  ),
+  printf(fh, "} ~%~%")
 )$
