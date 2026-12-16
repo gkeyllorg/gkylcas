@@ -1,0 +1,39 @@
+load("vlasov/dg_fluid/fluid-limiter-phys.mac")$
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
+load("util_maxima/kernel-declarations.mac")$
+load(stringproc)$
+/* This script generates the kernels between the evolved and the physical state of the slope
+   limiter of the DG fluids, fluidLimiterPhysKernels() (dg-fluid-kernel-lists.mac), and their
+   header gkyl_fluid_limiter_kernels.h, which declares the kernels of the list. */
+
+fluidLimPhysSignatures : [
+  ["phys_scalar", ["void", ["const double *rjac", "double avg_fac", "const double *fluid",
+    "double* GKYL_RESTRICT phys"]]],
+  ["phys_vector", ["void", ["const double *leg", "const double *avg_mat", "const double *fluid",
+    "double* GKYL_RESTRICT phys"]]],
+  ["change_scalar", ["void", ["const double *jac", "double avg_fac", "const double *dphys",
+    "double* GKYL_RESTRICT fluid"]]],
+  ["change_vector", ["void", ["const double *coleg", "const double *avg_mat", "const double *dphys",
+    "double* GKYL_RESTRICT fluid"]]]
+]$
+
+fhH : openw("~/max-out/gkyl_fluid_limiter_kernels.h")$
+printf(fhH, "#pragma once ~%")$
+printf(fhH, "#include <gkyl_util.h> ~%")$
+printf(fhH, "EXTERN_C_BEG ~%")$
+printf(fhH, "~%")$
+printKernelDeclarations(fhH, "GKYL_CU_DH ",
+  "Evolved and physical state of the slope limiter (dg_fluid/ms-fluid-limiter-phys.mac).",
+  fluidLimiterPhysKernels(), fluidLimPhysSignatures, fluidKernelGroup)$
+printf(fhH, "EXTERN_C_END ~%")$
+close(fhH)$
+
+for k in fluidLimiterPhysKernels() do block([fam, name, cdim, fh],
+  [fam, name, cdim] : [k[1], k[2], k[4]],
+  disp(name),
+  fh : openw(sconcat("~/max-out/", name, ".c")),
+  if member(fam, ["phys_scalar", "phys_vector"]) then calcFluidLimPhys(fh, name, cdim, is(fam = "phys_vector"))
+  elseif member(fam, ["change_scalar", "change_vector"]) then calcFluidLimChange(fh, name, cdim, is(fam = "change_vector"))
+  else error("ms-fluid-limiter-phys: unknown kernel family ", fam),
+  close(fh)
+)$

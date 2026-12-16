@@ -1,0 +1,149 @@
+/* Kernels that take the state of a DG fluid to the physical state of its slope limiter
+   (vlasov/zero/gkyl_dg_fluid_limiter.h) and the change of the physical state back, p = 1, for a
+   scalar density and for the momentum of any system. The evolved state is J times the state of the
+   system, with J the Jacobian of the records of the grid and the momentum S_i with its index down.
+   The physical state q has the values at the interior Gauss-Legendre nodes
+
+     q = J^-1 s  (a scalar),   q_a = J^-1 e_a^i S_i  (the momentum),
+
+   e_a the legs of the orthonormal frame of the node. Its coefficients above the cell average are
+   those of the expansion with these values, and its cell average is the constant physical state
+   whose evolved state has the cell average of the cell,
+
+     <J> q = <s>,   <J e^a_i> q_a = <S_i>,
+
+   e^a the reciprocals of the legs. A change dq of q gives the evolved state the change of
+   J (dq - beta) and of J e^a_i (dq_a - beta_a) at the nodes, in its coefficients above the cell
+   average, where the constant beta keeps the cell average of the evolved state: <J> beta = <J dq>
+   and <J e^a_i> beta_a = <J e^a_i dq_a>.
+
+   Every transform between the coefficients and the node values is one sum/difference sweep per
+   direction (conf-nodal.mac) without its factor 2^(-cdim/2); the two of a kernel multiply its
+   result by 2^(-cdim). The geometry arrays hold one value per node, in the row-major order of the
+   nodes (the last direction fastest), for a triple of vectors in nine blocks [a][i]. */
+
+load("vlasov/conf_nodal/conf-nodal.mac")$
+
+/* Coefficient of the p = 1 basis of each tensor index n. */
+fluidLimModeMap(cdim) := block([varsC, bC],
+  [varsC, bC] : loadBasis("Ser", cdim, 1),
+  makelist(confNodalConfIndex(bC, varsC, confNodalBits(n, cdim)) - 1, n, 0, 2^cdim - 1)
+)$
+
+/* Print the values at the nodes of the numComp expansions named arr (times 2^(cdim/2)) into the
+   array nm: value [c][n] of component c at node n. */
+fluidLimToNodal(fh, nm, arr, numComp, cdim) := block([nn, modeMap],
+  nn : 2^cdim,
+  modeMap : fluidLimModeMap(cdim),
+  printf(fh, "  double ~a[~a]; ~%", nm, numComp*nn),
+  printf(fh, "  { ~%"),
+  confNodalPrintArray(fh, "    ", "t0", flatten(makelist(
+    makelist(sconcat(arr, "[", c*nn + modeMap[n], "]"), n, 1, nn), c, 0, numComp-1))),
+  confNodalSweeps(fh, "    ", cdim, numComp, true),
+  for c : 0 thru numComp-1 do
+    for n : 0 thru nn-1 do
+      printf(fh, "    ~a[~a] = t~a[~a]; ~%", nm, c*nn + n, cdim, c*nn + confNodalNodeIndex(n, cdim)),
+  printf(fh, "  } ~%")
+)$
+
+/* Print the expansions arr <op> 2^(-cdim) times those with the values vals[c][n] (C expressions)
+   at the nodes, for the coefficients from kmin on. */
+fluidLimToModal(fh, arr, op, kmin, vals, numComp, cdim) := block([nn, modeMap],
+  nn : 2^cdim,
+  modeMap : fluidLimModeMap(cdim),
+  printf(fh, "  { ~%"),
+  confNodalPrintArray(fh, "    ", "t0", flatten(makelist(
+    makelist(vals[c*nn + confNodalNodeIndex(n, cdim) + 1], n, 0, nn-1), c, 0, numComp-1))),
+  confNodalSweeps(fh, "    ", cdim, numComp, false),
+  for c : 0 thru numComp-1 do
+    for n : 0 thru nn-1 do
+      if modeMap[n+1] >= kmin then
+        printf(fh, "    ~a[~a] ~a ~a*t~a[~a]; ~%", arr, c*nn + modeMap[n+1], op, float(2^(-cdim)),
+          cdim, c*nn + n),
+  printf(fh, "  } ~%")
+)$
+
+/* C expression of sum_k tri[k][.] v[k] at node n: over the rows of the triple (isRow: the leg of
+   each component summed) or over its columns, the other index being j. */
+fluidLimContract(tri, v, isRow, j, n, nn) := simplode(makelist(
+  sconcat(tri, "[", (if isRow then 3*k + j else 3*j + k)*nn + n, "]*", v, "[", k*nn + n, "]"),
+  k, 0, 2), " + ")$
+
+/* C expression of component a of the product of the reciprocal triple avg_mat with v. */
+fluidLimAvgMat(a, v) := sconcat("avg_mat[", 3*a, "]*", v[1], " + avg_mat[", 3*a+1, "]*", v[2],
+  " + avg_mat[", 3*a+2, "]*", v[3])$
+
+/* Physical state: phys_scalar(rjac, avg_fac, fluid, phys) and
+   phys_vector(leg, avg_mat, fluid, phys), with rjac = J^-1 and leg[a][i] = J^-1 e_a^i at the
+   nodes, avg_fac the reciprocal of the sum of J over the nodes and avg_mat[a][i] the reciprocal
+   triple of the sums of J e^a_i. */
+calcFluidLimPhys(fh, funcNm, cdim, isVector) := block([nn, numComp, vals],
+  nn : 2^cdim,
+  numComp : if isVector then 3 else 1,
+  printf(fh, "#include <gkyl_fluid_limiter_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(~a, const double *fluid, double* GKYL_RESTRICT phys) ~%{ ~%",
+    funcNm, if isVector then "const double *leg, const double *avg_mat" else "const double *rjac, double avg_fac"),
+  if isVector then (
+    printf(fh, "  // leg[a][i][n]: legs e_a^i of the frame of node n over the Jacobian there. ~%"),
+    printf(fh, "  // avg_mat[a][i]: reciprocal of the triple of the sums over the nodes of the ~%"),
+    printf(fh, "  //   reciprocal legs e^a_i times the Jacobian. ~%"),
+    printf(fh, "  // fluid: momentum [S_x, S_y, S_z] of the evolved state (index down). ~%"),
+    printf(fh, "  // phys: its components along the legs, over the Jacobian. ~%~%"))
+  else (
+    printf(fh, "  // rjac[n]: reciprocal of the Jacobian at node n. ~%"),
+    printf(fh, "  // avg_fac: reciprocal of the sum of the Jacobian over the nodes. ~%"),
+    printf(fh, "  // fluid: scalar density of the evolved state. ~%"),
+    printf(fh, "  // phys: the density over the Jacobian. ~%~%")),
+  fluidLimToNodal(fh, "fn", "fluid", numComp, cdim),
+  vals : if isVector then
+      flatten(makelist(makelist(fluidLimContract("leg", "fn", false, a, n, nn), n, 0, nn-1), a, 0, 2))
+    else makelist(sconcat("rjac[", n, "]*fn[", n, "]"), n, 0, nn-1),
+  fluidLimToModal(fh, "phys", "=", 1, vals, numComp, cdim),
+  printf(fh, "~%  // Constant physical state whose evolved state has the cell average of the cell. ~%"),
+  if isVector then
+    for a : 0 thru 2 do
+      printf(fh, "  phys[~a] = ~a*(~a); ~%", a*nn, float(nn),
+        fluidLimAvgMat(a, makelist(sconcat("fluid[", i*nn, "]"), i, 0, 2)))
+  else printf(fh, "  phys[0] = ~a*avg_fac*fluid[0]; ~%", float(nn)),
+  printf(fh, "} ~%")
+)$
+
+/* Change of the evolved state: change_scalar(jac, avg_fac, dphys, fluid) and
+   change_vector(coleg, avg_mat, dphys, fluid), with jac = J and coleg[a][i] = J e^a_i at the
+   nodes, avg_fac the reciprocal of the sum of jac over the nodes and avg_mat[a][i] the reciprocal
+   triple of the sums of coleg. */
+calcFluidLimChange(fh, funcNm, cdim, isVector) := block([nn, numComp, vals],
+  nn : 2^cdim,
+  numComp : if isVector then 3 else 1,
+  printf(fh, "#include <gkyl_fluid_limiter_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(~a, const double *dphys, double* GKYL_RESTRICT fluid) ~%{ ~%",
+    funcNm, if isVector then "const double *coleg, const double *avg_mat" else "const double *jac, double avg_fac"),
+  if isVector then (
+    printf(fh, "  // coleg[a][i][n]: reciprocal legs e^a_i of the frame of node n times the Jacobian there. ~%"),
+    printf(fh, "  // avg_mat[a][i]: reciprocal of the triple of the sums of coleg over the nodes. ~%"),
+    printf(fh, "  // dphys: change of the components of the momentum along the legs, over the Jacobian. ~%"),
+    printf(fh, "  // fluid: momentum [S_x, S_y, S_z] of the evolved state, whose cell averages are kept. ~%~%"))
+  else (
+    printf(fh, "  // jac[n]: Jacobian at node n. ~%"),
+    printf(fh, "  // avg_fac: reciprocal of the sum of jac over the nodes. ~%"),
+    printf(fh, "  // dphys: change of the density over the Jacobian. ~%"),
+    printf(fh, "  // fluid: scalar density of the evolved state, whose cell average is kept. ~%~%")),
+  fluidLimToNodal(fh, "dn", "dphys", numComp, cdim),
+  printf(fh, "~%  // Constant change of the physical state with the same change of the cell average. ~%"),
+  if isVector then (
+    for i : 0 thru 2 do
+      printf(fh, "  const double sum~a = ~a; ~%", i,
+        simplode(makelist(fluidLimContract("coleg", "dn", true, i, n, nn), n, 0, nn-1), " + ")),
+    confNodalPrintArray(fh, "  ", "beta", makelist(
+      fluidLimAvgMat(a, ["sum0", "sum1", "sum2"]), a, 0, 2)),
+    confNodalPrintArray(fh, "  ", "en", flatten(makelist(
+      makelist(sconcat("dn[", a*nn + n, "] - beta[", a, "]"), n, 0, nn-1), a, 0, 2))),
+    vals : flatten(makelist(makelist(fluidLimContract("coleg", "en", true, i, n, nn), n, 0, nn-1), i, 0, 2)))
+  else (
+    printf(fh, "  const double beta = avg_fac*(~a); ~%",
+      simplode(makelist(sconcat("jac[", n, "]*dn[", n, "]"), n, 0, nn-1), " + ")),
+    vals : makelist(sconcat("jac[", n, "]*(dn[", n, "] - beta)"), n, 0, nn-1)),
+  printf(fh, "~%"),
+  fluidLimToModal(fh, "fluid", "+=", 1, vals, numComp, cdim),
+  printf(fh, "} ~%")
+)$

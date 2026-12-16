@@ -186,31 +186,3 @@ srEulerLimiterSystem(isUltraRel) := block([pre, flds, numEq, recompT],
 
 calcSrEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isUltraRel) :=
   calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, srEulerLimiterSystem(isUltraRel))$
-
-/* General relativistic Euler equations (fluid-gr-euler.mac), state sqrt(gamma) q with the momentum
-   index down: the system of the special relativistic equations in the orthonormal frame of the
-   cell centre (struct gkyl_gr_face_frame, one per direction: its unit normal along gamma^ij n_j of
-   the direction), in which the Eulerian components of the state are those of the special
-   relativistic system. The frame components of the momentum are its contractions with the triple,
-   and the momentum is rebuilt with the reciprocal triple. The flux of either system is homogeneous
-   of degree 1 in the state, so the eigenvectors at sqrt(gamma) q_c are those at q_c and the state
-   is limited without dividing by sqrt(gamma). The keys listed first take precedence (assoc). */
-grEulerLimiterSystem(isUltraRel) := append([
-    "include" = [sconcat("gkyl_", grEulerPrefix(isUltraRel), "_kernels.h")],
-    "doc" = sconcat("fluid_l/c/r: sqrt(gamma) ", srEulerStateStr(isUltraRel),
-      ", Fluid input state vector in left/center/right cells (momentum index down)."),
-    "rotCall" = buildq([rotFn : sconcat(grEulerPrefix(isUltraRel), "_frame_rot_to_local")],
-      lambda([vin, vout], sconcat(rotFn, "(tau1, tau2, norm, ", vin, ", ", vout, "); "))),
-    "geomDecl" = "const struct gkyl_gr_face_frame *frame",
-    "geomDoc" = "frame:                  Orthonormal frames at the cell center, one per direction.",
-    "frame" = lambda([d], [
-      sconcat("const double *norm = frame[", d-1, "].norm; "),
-      sconcat("const double *tau1 = frame[", d-1, "].tau1; "),
-      sconcat("const double *tau2 = frame[", d-1, "].tau2; "),
-      "double conorm[3], cotau1[3], cotau2[3]; ",
-      "gkyl_gr_metric_point_recip_triple(norm, tau1, tau2, conorm, cotau1, cotau2); "]),
-    "back" = ["conorm", "cotau1", "cotau2"]],
-  srEulerLimiterSystem(isUltraRel))$
-
-calcGrEulerLimiter(dir, fh, funcNm, cdim, basisFun, polyOrder, isUltraRel) :=
-  calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, grEulerLimiterSystem(isUltraRel))$
