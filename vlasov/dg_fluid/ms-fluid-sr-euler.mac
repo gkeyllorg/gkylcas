@@ -72,7 +72,7 @@ for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
     fh : openw(sconcat("~/max-out/", name, ".c")),
     if (fam = "vol") then calcSrEulerVol(fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "positivity") then calcFluidSrPositivity(fh, name, cdim, isUltraRel)
-    elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel, false)
+    elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "surf") then calcSrEulerSurf(dir, fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "limiter") then calcSrEulerLimiter(dir, fh, name, cdim, basisFun, polyOrder, isUltraRel)
     else error("ms-fluid-sr-euler: unknown kernel family ", fam),

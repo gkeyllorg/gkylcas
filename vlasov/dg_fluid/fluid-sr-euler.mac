@@ -159,26 +159,17 @@ calcSrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
    fluid-euler-surf.mac). The updater that loops over the faces (gkyl_dg_conf_flux_surf)
    calls it once per interface and stores the result. The kernel returns the CFL rate of the
    interface, 3 max(1/J_l, 1/J_r) s_max / dx, with s_max the largest absolute speed the solver
-   returns over the nodes (times lenr) and J_l, J_r the position-map Jacobians of the two cells.
-   With isGr the kernel is that of the general relativistic system (fluid-gr-euler.mac):
-   gr_euler_flux_surf<x,y,z>_<c>x_<basis>_p1(par, dx, jacob_pos_l, jacob_pos_r, frame, fluid_l,
-   fluid_r, flux), with one
-   orthonormal frame per surface node (struct gkyl_gr_face_frame) in place of the geometry of the
-   interface; the flux of a node is that of the solver in its frame in the coordinates of the
-   spacetime (gr_euler_numerical_flux with the lenr and the shift of the frame), rotated back
-   with the reciprocal triple of the frame; s_max is then the largest coordinate speed
-   |lenr s - shift|. */
-calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
-  [srFlds, nf, pre, grPre, rotPre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf,
+   returns over the nodes (times lenr) and J_l, J_r the position-map Jacobians of the two cells. */
+calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
+  [srFlds, nf, pre, rotPre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, numNodes, NSurf,
    basisStr, evalStr, k, i, s],
 
   srFlds : srEulerFlds(isUltraRel),
   nf : length(srFlds),
   pre : srEulerPrefix(isUltraRel),
-  grPre : sconcat("gr_", if isUltraRel then "ultra_rel_" else "", "euler"),
-  /* Plain-parameter rotations of the frame of the interface (GR: the reciprocal triple back). */
-  rotPre : sconcat(if isGr then grPre else pre, "_frame"),
-  parType : sconcat("gkyl_", if isGr then grPre else pre, "_inp"),
+  /* Plain-parameter rotations of the frame of the interface. */
+  rotPre : sconcat(pre, "_frame"),
+  parType : sconcat("gkyl_", pre, "_inp"),
   /* Equation of state of the solver: the adiabatic index of the ultra-relativistic gas. */
   eosArg : if isUltraRel then "par->gas_gamma" else "&par->eos",
 
@@ -197,43 +188,23 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
   NSurf : length(bSurf),
   basisStr : sconcat(basisFun, "_", cdim, "x", "_p1"),
 
-  printf(fh, "#include <gkyl_~a_kernels.h> ~%", if isGr then grPre else pre),
+  printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
   if cdim > 1 then (
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_surfx~a_eval_quad.h> ~%", basisFun, cdim, dir),
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
   ),
-  if isGr then (
-    printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
-    printf(fh, "  const double *jacob_pos_r, const struct gkyl_gr_face_frame *frame, const double *dens, ~%"),
-    printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
-    if isUltraRel then
-      printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
-    else
-      printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
-    printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
-    printf(fh, "  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right~%"),
-    printf(fh, "  //             of the interface (cdim blocks of 2 equal entries).~%"),
-    printf(fh, "  // frame:      Orthonormal frame, lenr and shift of the interface at each of its ~a surface~%", numNodes),
-    printf(fh, "  //             Gauss-Legendre nodes (the lower face of the right cell).~%"),
-    printf(fh, "  // dens:       At each surface node, sqrt(gamma) of the node over the trace there of the~%"),
-    printf(fh, "  //             expansion of sqrt(gamma) of the left cell (dens[2 i]) and of the right cell~%"),
-    printf(fh, "  //             (dens[2 i + 1]): the traces of the states times these are the states of the~%"),
-    printf(fh, "  //             two sides with sqrt(gamma) of the node.~%"),
-    printf(fh, "  // fluid_l/r:  sqrt(gamma) ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
-  ) else (
-    printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
-    printf(fh, "  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, ~%"),
-    printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
-    if isUltraRel then
-      printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
-    else
-      printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
-    printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
-    printf(fh, "  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right~%"),
-    printf(fh, "  //             of the interface (cdim blocks of 2 equal entries).~%"),
-    printf(fh, "  // geom:       Geometry of the interface (the lower face of the right cell).~%"),
-    printf(fh, "  // fluid_l/r:  ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel))
-  ),
+  printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, const double *jacob_pos_l, ~%", funcNm, parType),
+  printf(fh, "  const double *jacob_pos_r, const struct gkyl_wave_cell_geom *geom, ~%"),
+  printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  if isUltraRel then
+    printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
+  else
+    printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printf(fh, "  // jacob_pos_l/r: Position-map Jacobian per configuration direction of the cells left/right~%"),
+  printf(fh, "  //             of the interface (cdim blocks of 2 equal entries).~%"),
+  printf(fh, "  // geom:       Geometry of the interface (the lower face of the right cell).~%"),
+  printf(fh, "  // fluid_l/r:  ~a, Fluid state in the cells left/right of the interface.~%", srEulerStateStr(isUltraRel)),
   printf(fh, "  // flux:       Output surface expansion of the numerical flux, along the coordinate~%"),
   printf(fh, "  //             direction (~a, ~a modes each).~%", srEulerFluxStr(isUltraRel), NSurf),
   printf(fh, "  // Returns the CFL rate of the interface.~%"),
@@ -251,7 +222,7 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
   ),
   printf(fh, "  double fhat_local[~a][~a] = {{0.0}}; ~%", numNodes, nf),
   printf(fh, "  double fhat[~a][~a] = {{0.0}}; ~%", numNodes, nf),
-  if not isGr then printf(fh, "  double lenr = geom->lenr[~a]; ~%", dir-1),
+  printf(fh, "  double lenr = geom->lenr[~a]; ~%", dir-1),
   if cdim > 1 then (
     for k : 1 thru nf do printf(fh, "  double flux_~a_quad[~a] = {0.0}; ~%", srFlds[k], numNodes)
   ),
@@ -262,8 +233,7 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
      their chains of divisions and square roots run side by side in an out-of-order processor. */
 
   /* Stage 1: states at the quadrature points, q_l (left cell, its upper edge) and q_r (right
-     cell, its lower edge), rotated to the frame of the interface. With isGr the traces take the
-     factors dens, so that both states carry sqrt(gamma) of the node. */
+     cell, its lower edge), rotated to the frame of the interface. */
   for i : 1 thru numNodes do (
     for s in [["l", 1, "r"], ["r", -1, "l"]] do (
       for k : 1 thru nf do (
@@ -272,46 +242,28 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
         ) else (
           evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", srFlds[k], "_", s[1], ")")
         ),
-        if isGr then
-          printf(fh, "  q_~a[~a][~a] = dens[~a]*(~a); ~%", s[1], i-1, k-1, 2*(i-1) + (if s[1] = "l" then 0 else 1), evalStr)
-        else
-          printf(fh, "  q_~a[~a][~a] = ~a; ~%", s[1], i-1, k-1, evalStr)
+        printf(fh, "  q_~a[~a][~a] = ~a; ~%", s[1], i-1, k-1, evalStr)
       )
     ),
-    if isGr then (
-      printf(fh, "  ~a_rot_to_local(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_l[~a], q_l_local[~a]); ~%", rotPre, i-1, i-1, i-1, i-1, i-1),
-      printf(fh, "  ~a_rot_to_local(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_r[~a], q_r_local[~a]); ~%", rotPre, i-1, i-1, i-1, i-1, i-1)
-    ) else (
-      printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_l[~a], q_l_local[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1),
-      printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_r[~a], q_r_local[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1)
-    ),
+    printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_l[~a], q_l_local[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1),
+    printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_r[~a], q_r_local[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1),
     printf(fh, "~%"),
     flush_output(fh)
   ),
 
   /* Stage 2: numerical flux F(q_l) + amdq in the frame of the interface, and the largest
-     absolute speed; with isGr, in the coordinates of the spacetime, with the lenr and the shift
-     of the frame of the node. */
+     absolute speed. */
   printf(fh, "  double amax = 0.0; ~%"),
-  for i : 1 thru numNodes do (
-    if isGr then
-      printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a])); ~%", grPre, eosArg, i-1, i-1, i-1, i-1, i-1)
-    else
-      printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", pre, eosArg, i-1, i-1, i-1)
-  ),
+  for i : 1 thru numNodes do
+    printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", pre, eosArg, i-1, i-1, i-1),
   printf(fh, "~%"),
 
-  /* Stage 3: scaled by the face length ratio and rotated back to the global frame; with isGr,
-     rotated back with the reciprocal triple of the frame of the node. */
+  /* Stage 3: scaled by the face length ratio and rotated back to the global frame. */
   for i : 1 thru numNodes do (
-    if isGr then
-      printf(fh, "  ~a_rot_to_global(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, fhat_local[~a], fhat[~a]); ~%", rotPre, i-1, i-1, i-1, i-1, i-1)
-    else (
-      printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", nf),
-      printf(fh, "    fhat_local[~a][i] *= lenr; ~%", i-1),
-      printf(fh, "  } ~%"),
-      printf(fh, "  ~a_rot_to_global(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local[~a], fhat[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1)
-    ),
+    printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", nf),
+    printf(fh, "    fhat_local[~a][i] *= lenr; ~%", i-1),
+    printf(fh, "  } ~%"),
+    printf(fh, "  ~a_rot_to_global(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local[~a], fhat[~a]); ~%", rotPre, dir-1, dir-1, dir-1, i-1, i-1),
     for k : 1 thru nf do (
       if cdim = 1 then
         printf(fh, "  flux[~a] = fhat[~a][~a]; ~%", k-1, i-1, k-1)
@@ -328,10 +280,7 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel, isGr) := block(
     printf(fh, "~%")
   ),
   printf(fh, "  const double jacob_pos_min = fmin(jacob_pos_l[~a], jacob_pos_r[~a]); ~%", 2*(dir-1), 2*(dir-1)),
-  if isGr then
-    printf(fh, "  return 3.0*amax/(dx[~a]*jacob_pos_min); ~%", dir-1)
-  else
-    printf(fh, "  return 3.0*lenr*amax/(dx[~a]*jacob_pos_min); ~%", dir-1),
+  printf(fh, "  return 3.0*lenr*amax/(dx[~a]*jacob_pos_min); ~%", dir-1),
   printf(fh, "} ~%")
 )$
 

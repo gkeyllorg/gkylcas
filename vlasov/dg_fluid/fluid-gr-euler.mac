@@ -1,45 +1,65 @@
 /* Kernels of the DG general relativistic Euler equations on a fixed spacetime, p = 1, for two
-   systems: the state sqrt(gamma) [D, S_x, S_y, S_z, tau] of a gas with a rest-mass density
-   (moments/zero/gkyl_wv_gr_euler.h; isUltraRel = false) and the state sqrt(gamma) [E, S_x, S_y, S_z]
-   of an ultra-relativistic gas (moments/zero/gkyl_wv_gr_ultra_rel_euler.h; isUltraRel = true),
-   with the momentum index down in the coordinate basis:
+   systems: the state J [D, S_x, S_y, S_z, tau] of a gas with a rest-mass density
+   (moments/zero/gkyl_wv_gr_euler.h; isUltraRel = false) and the state J [E, S_x, S_y, S_z] of an
+   ultra-relativistic gas (moments/zero/gkyl_wv_gr_ultra_rel_euler.h; isUltraRel = true), with J
+   the Jacobian of the map of the grid times sqrt(gamma) and S_i the momentum with the index down
+   in the basis of the chart:
 
-   - the volume term, by 2^cdim-point Gauss-Legendre quadrature at the interior nodes of the flux
-     in the coordinates of the spacetime, lapse f - shift q (gr_euler_node_flux,
-     gr_ultra_rel_euler_node_flux), and of the geometric source (gr_euler_source_node_rate of
-     moments/zero/gkyl_gr_euler_source_priv.h), from the node values of the state, the primitive
-     variables that the fluid-variables updater recovers at the same nodes, and the metric, its
-     gradient and an orthonormal frame at each node (struct gkyl_gr_node_geom);
-   - the numerical flux of one interface at the surface Gauss-Legendre nodes, each in the
-     orthonormal frame of the interface at the node (calcSrEulerFluxSurf of fluid-sr-euler.mac
-     with isGr), which also returns the CFL rate of the interface from the coordinate speeds
-     |lenr lambda - shift| of the nodes; the increments of a cell from the stored fluxes are those of the special
-     relativistic kernels (sr_euler_surf, sr_ultra_rel_euler_surf);
+     d_t(J Q) + d_a(J e^a_i (alpha F^i(Q) - beta^i Q)) = J S(Q),
+
+   with e^a the dual vectors of the map. The geometry is that of the records of the grid
+   (gkyl_dg_metric_records with 2 Gauss-Legendre nodes per direction, made with with_fluid_terms:
+   the terms of the map carry sqrt(gamma), and the records hold the geometry of the volume nodes
+   and the pressure factor). On a grid without a map the records are those of the identity.
+
+   - gr_euler_vol: the volume term, by the quadrature of the volume nodes. At a node the
+     state is the node value of the expansion (gkyl_dg_conf_nodal), the primitive variables are
+     those the fluid-variables updater recovers from it, and the flux along the direction a of the
+     grid is rjac J e^a_i (alpha f^i - beta^i q) (gr_euler_node_flux), with rjac the reciprocal of
+     the projection of J at the node. The geometric source is gr_euler_source_node_rate
+     (moments/zero/gkyl_gr_euler_source_priv.h), whose momentum gains p/rjac times the pressure
+     factor of the records, the weak divergence of alpha J e^a_i taken with the nodes of the
+     fluxes. It returns no CFL rate: the rate is that of the faces.
+   - gr_euler_flux_surf: the numerical flux of one interface as an expansion on the surface
+     basis. At each surface node each cell divides its trace of the state by its own trace of the
+     projection of J (rjac[0] of the left cell, rjac[1] of the right cell), the two states are
+     taken to the frame of the node and passed to the Riemann solver of gr_euler_numerical_flux
+     with the lenr and the shift of the frame (which carry the area element of the face and
+     sqrt(gamma)), and the flux returns to the basis of the chart with the reciprocal triple. It
+     returns the CFL rate of the interface, the largest over the nodes of
+     (2p+1) max(rjac_l, rjac_r) s / dx, with s the largest |lenr lambda - shift| of the node.
+   - gr_euler_edge_flux_surf: the same flux on a face of an edge of the domain, between the
+     trace of the boundary cell and the exterior state. The exterior state at a node is the trace
+     of the boundary cell at the same node of its face on the side ext_side, divided by the trace
+     of the projection of J there and taken to the frame of the node of the edge with its
+     components as they are (the momentum with the index down in the basis of the chart), with its
+     normal momentum times ext_sign. A copy takes the face opposite to the edge and +1, a
+     reflecting edge the face of the edge and -1.
    - the positivity limiter at the points where the scheme reads the state, the interior and the
      surface Gauss-Legendre nodes of a cell, each with the admissible set of the special
-     relativistic system for the components of the state in the orthonormal frame of the point. */
+     relativistic system for the components of the state in the orthonormal frame of the point.
+
+   The surface increments of a cell from the stored fluxes are those of the special relativistic
+   kernels (sr_euler_surf, sr_ultra_rel_euler_surf) with a unit Jacobian of the position map. */
 
 load("vlasov/dg_fluid/fluid-sr-euler.mac")$
+load("core/nodal_operations/nodal_functions.mac")$
 
 /* Prefix of the functions of the private header of the wave equation object, and of the header
    of the kernels gkyl_<prefix>_kernels.h. */
 grEulerPrefix(isUltraRel) := if isUltraRel then "gr_ultra_rel_euler" else "gr_euler"$
 
-/* Volume term: gr_euler_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, geom, press_fac, prim, fluid, out)
-   (gr_ultra_rel_euler_vol... for the ultra-relativistic gas). prim holds the primitive variables
-   at the 2^cdim interior Gauss-Legendre nodes in the node order of gkyl_dg_conf_nodal, in blocks
-   [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2], and geom the geometry of the same nodes. The
-   momentum source of a node gains sqrt(gamma) p times press_fac, which makes its pressure terms
-   those of the weak derivative of alpha sqrt(gamma) taken with the nodes of the fluxes. The CFL
-   rate is that of the faces; the volume kernels return none. */
+/* Comment line of the state of a kernel argument. */
+grEulerStateStr(isUltraRel) := sconcat("J ", srEulerStateStr(isUltraRel))$
+
+/* Volume term: gr_euler_vol_<c>x_<basis>_p1(dxv, geom, map, press_fac, prim, fluid, out)
+   (gr_ultra_rel_euler_vol... for the ultra-relativistic gas). */
 calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
-  [srFlds, nf, pre, eIdx, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, sub],
+  [srFlds, nf, pre, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, sub],
 
   srFlds : srEulerFlds(isUltraRel),
   nf : length(srFlds),
   pre : grEulerPrefix(isUltraRel),
-  /* Component of the energy (0-based). */
-  eIdx : if isUltraRel then 0 else 4,
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis(basisFun, cdim, 1),
@@ -48,25 +68,25 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   NN : length(nodes),
 
   printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
-  printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
-  printf(fh, "  const struct gkyl_gr_node_geom *geom, const double *press_fac, const double *prim, const double *fluid, ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *dxv, const struct gkyl_gr_node_geom *geom, ~%", funcNm),
+  printf(fh, "  const struct gkyl_dg_map_vol *map, const double *press_fac, const double *prim, const double *fluid, ~%"),
   printf(fh, "  double* GKYL_RESTRICT out) ~%{ ~%"),
-  printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
-  printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal~%"),
-  printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
-  printf(fh, "  // geom:      Metric, its gradient and an orthonormal frame at the ~a interior Gauss-Legendre~%", NN),
+  printf(fh, "  // geom:      Metric, its gradient and an orthonormal frame at the ~a volume Gauss-Legendre~%", NN),
   printf(fh, "  //            nodes (node order of gkyl_dg_conf_nodal).~%"),
-  printf(fh, "  // press_fac: At each node, 3 values: for each momentum component, the weak derivative of~%"),
-  printf(fh, "  //            alpha sqrt(gamma) (nodes of the fluxes of the solve) minus its derivative at~%"),
-  printf(fh, "  //            the node, over sqrt(gamma).~%"),
+  printf(fh, "  // map:       Terms of the map of the grid at the same nodes (J e^a_i and rjac, J the~%"),
+  printf(fh, "  //            Jacobian of the map times sqrt(gamma)): node q takes map[q].~%"),
+  printf(fh, "  // press_fac: At each node, 3 values: for each momentum component, rjac times the weak~%"),
+  printf(fh, "  //            divergence of alpha J e^a_i (nodes of the fluxes of the solve) minus~%"),
+  printf(fh, "  //            d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node.~%"),
   printf(fh, "  // prim:      Primitive variables at the same nodes, in blocks~%"),
-  printf(fh, "  //            [v^x, v^y, v^z, sqrt(gamma) p, cs^2, 1/W^2].~%"),
-  printf(fh, "  // fluid:     sqrt(gamma) ~a, Fluid input state vector.~%", srEulerStateStr(isUltraRel)),
+  printf(fh, "  //            [v^x, v^y, v^z, p/rjac, cs^2, 1/W^2].~%"),
+  printf(fh, "  // fluid:     ~a, Fluid input state vector (momentum with the index~%", grEulerStateStr(isUltraRel)),
+  printf(fh, "  //            down in the basis of the chart).~%"),
   printf(fh, "  // out:       Incremented output.~%"),
   printf(fh, "~%"),
   for d : 1 thru cdim do
-    printf(fh, "  const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
+    printf(fh, "  const double dx1~a = 2.0/dxv[~a]; ~%", d-1, d-1),
   printf(fh, "~%"),
 
   /* Node values of the state, by the conversion of gkyl_dg_conf_nodal. */
@@ -75,8 +95,6 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
   printf(fh, "~%"),
 
-  /* Flux of each direction and geometric source at the nodes, flux<d>[m*NN + q] and
-     src[m*NN + q]. */
   for d : 1 thru cdim do
     printf(fh, "  double flux~a[~a]; ~%", srCvars[d], nf*NN),
   printf(fh, "  double src[~a]; ~%", nf*NN),
@@ -99,11 +117,10 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
   for i : 1 thru 3 do
     printf(fh, "    src[~a + q] = rate_mom[~a] + pv[3]*press_fac[3*q + ~a]; ~%", i*NN, i-1, i-1),
   printf(fh, "~%"),
-  printf(fh, "    double f[~a], lm, lp; ~%", nf),
+  printf(fh, "    double f[~a]; ~%", nf),
   for d : 1 thru cdim do (
-    printf(fh, "    // Direction ~a: gamma^~a~a = sum_a e_a^~a e_a^~a. ~%", srCvars[d], srCvars[d], srCvars[d], srCvars[d], srCvars[d]),
-    printf(fh, "    ~a_node_flux(mp->lapse, mp->shift, fr->norm[~a]*fr->norm[~a] + fr->tau1[~a]*fr->tau1[~a] + fr->tau2[~a]*fr->tau2[~a], ~a, qv, pv, f, &lm, &lp); ~%",
-      pre, d-1, d-1, d-1, d-1, d-1, d-1, d-1),
+    printf(fh, "    // Direction ~a of the grid: rjac J e^~a_i (alpha f^i - beta^i q). ~%", srCvars[d], srCvars[d]),
+    printf(fh, "    ~a_node_flux(mp->lapse, mp->shift, map[q].rjac, map[q].jac_dual[~a], qv, pv, f); ~%", pre, d-1),
     for m : 1 thru nf do
       printf(fh, "    flux~a[~a] = f[~a]; ~%", srCvars[d], if m = 1 then "q" else sconcat((m-1)*NN, " + q"), m-1)
   ),
@@ -132,6 +149,254 @@ calcGrEulerVol(fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "~%")
   ),
 
+  printf(fh, "} ~%")
+)$
+
+/* Surface basis and nodes of direction dir: [surface variables, surface basis, surface nodes]. */
+grEulerSurf(dir, cdim, basisFun, varsC) := block([surfVars],
+  surfVars : delete(varsC[dir], varsC),
+  if cdim = 1 then [surfVars, [1], [[]]]
+  else [surfVars, basisFromVars(basisFun, surfVars, 1), gaussOrd(2, cdim-1)]
+)$
+
+/* Comment lines of the geometry arguments of the face kernels. */
+printGrEulerFaceGeomComments(fh, numNodes, rjacStr) := (
+  if numNodes = 1 then (
+    printf(fh, "  // frame:      Frame of the face, a point: frame[0] (orthonormal triple with the index up,~%"),
+    printf(fh, "  //             lenr and shift times the area element of the face and sqrt(gamma)).~%"),
+    printf(fh, "  // map:        Terms of the map of the grid at the face: map[0]~%")
+  ) else (
+    printf(fh, "  // frame:      Frames of the face: node i (of ~a surface Gauss-Legendre nodes) takes frame[i]~%", numNodes),
+    printf(fh, "  //             (orthonormal triple with the index up, lenr and shift times the area element~%"),
+    printf(fh, "  //             of the face and sqrt(gamma)).~%"),
+    printf(fh, "  // map:        Terms of the map of the grid at the nodes of the face: node i takes map[i]~%")
+  ),
+  printf(fh, "  //             (~a).~%", rjacStr)
+)$
+
+/* Numerical flux of the interface between the cells l and r along direction dir:
+   gr_euler_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, fluid_l, fluid_r, flux)
+   (gr_ultra_rel_euler_flux_surf... for the ultra-relativistic gas). The stages of the solve are
+   those of the interface flux of the special relativistic system (calcSrEulerFluxSurf of
+   fluid-sr-euler.mac), each written for all the nodes before the next. */
+calcGrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
+  [srFlds, nf, pre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf,
+   basisStr, evalStr, k, i, s],
+
+  srFlds : srEulerFlds(isUltraRel),
+  nf : length(srFlds),
+  pre : grEulerPrefix(isUltraRel),
+  parType : sconcat("gkyl_", pre, "_inp"),
+  eosArg : if isUltraRel then "par->gas_gamma" else "&par->eos",
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  cv : varsC[dir],
+  [surfVars, bSurf, surfNodes] : grEulerSurf(dir, cdim, basisFun, varsC),
+  NSurf : length(bSurf),
+  numNodes : length(surfNodes),
+  basisStr : sconcat(basisFun, "_", cdim, "x", "_p1"),
+
+  printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
+  if cdim > 1 then (
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_surfx~a_eval_quad.h> ~%", basisFun, cdim, dir),
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
+  ),
+  printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, ~%", funcNm, parType),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
+  printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  if isUltraRel then
+    printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the interface.~%")
+  else
+    printf(fh, "  // par:        Riemann solver and equation of state of the flux at the interface.~%"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printGrEulerFaceGeomComments(fh, numNodes, "rjac[0] of the left cell, rjac[1] of the right cell"),
+  printf(fh, "  // fluid_l/r:  ~a, Fluid state in the cells left/right of the~%", grEulerStateStr(isUltraRel)),
+  printf(fh, "  //             interface (momentum with the index down in the basis of the chart).~%"),
+  printf(fh, "  // flux:       Output surface expansion of the numerical flux, along the direction of the~%"),
+  printf(fh, "  //             grid (~a, ~a modes each).~%", srEulerFluxStr(isUltraRel), NSurf),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
+  printf(fh, "~%"),
+  for s in ["l", "r"] do (
+    for k : 1 thru nf do
+      printf(fh, "  const double *~a_~a = &fluid_~a[~a]; ~%", srFlds[k], s, s, (k-1)*NC),
+    printf(fh, "~%")
+  ),
+
+  for s in ["l", "r"] do (
+    printf(fh, "  double q_~a[~a][~a] = {{0.0}}; ~%", s, numNodes, nf),
+    printf(fh, "  double q_~a_local[~a][~a] = {{0.0}}; ~%", s, numNodes, nf)
+  ),
+  printf(fh, "  double fhat_local[~a][~a] = {{0.0}}; ~%", numNodes, nf),
+  printf(fh, "  double fhat[~a][~a] = {{0.0}}; ~%", numNodes, nf),
+  if cdim > 1 then (
+    for k : 1 thru nf do printf(fh, "  double flux_~a_quad[~a] = {0.0}; ~%", srFlds[k], numNodes)
+  ),
+  printf(fh, "~%"),
+
+  /* Stage 1: states at the nodes, each trace divided by the trace of the projection of J of its
+     cell, rotated to the frame of the node. */
+  for i : 1 thru numNodes do (
+    for s in [["l", 1, "r", 0], ["r", -1, "l", 1]] do (
+      for k : 1 thru nf do (
+        if cdim = 1 then
+          evalStr : string(float(expand(subst(cv=s[2], doExpand1(eval_string(sconcat(srFlds[k], "_", s[1])), bC)))))
+        else
+          evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", srFlds[k], "_", s[1], ")"),
+        printf(fh, "  q_~a[~a][~a] = map[~a].rjac[~a]*(~a); ~%", s[1], i-1, k-1, i-1, s[4], evalStr)
+      )
+    ),
+    printf(fh, "  ~a_frame_rot_to_local(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_l[~a], q_l_local[~a]); ~%", pre, i-1, i-1, i-1, i-1, i-1),
+    printf(fh, "  ~a_frame_rot_to_local(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, q_r[~a], q_r_local[~a]); ~%", pre, i-1, i-1, i-1, i-1, i-1),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+
+  /* Stage 2: numerical flux in the frame of the node, with the lenr and the shift of the frame,
+     and the CFL rate. */
+  printf(fh, "  double rate = 0.0; ~%"),
+  for i : 1 thru numNodes do
+    printf(fh, "  rate = fmax(rate, fmax(map[~a].rjac[0], map[~a].rjac[1])*~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a])); ~%",
+      i-1, i-1, pre, eosArg, i-1, i-1, i-1, i-1, i-1),
+  printf(fh, "~%"),
+
+  /* Stage 3: rotated back with the reciprocal triple of the frame of the node. */
+  for i : 1 thru numNodes do (
+    printf(fh, "  ~a_frame_rot_to_global(frame[~a].tau1, frame[~a].tau2, frame[~a].norm, fhat_local[~a], fhat[~a]); ~%", pre, i-1, i-1, i-1, i-1, i-1),
+    for k : 1 thru nf do (
+      if cdim = 1 then
+        printf(fh, "  flux[~a] = fhat[~a][~a]; ~%", k-1, i-1, k-1)
+      else
+        printf(fh, "  flux_~a_quad[~a] = fhat[~a][~a]; ~%", srFlds[k], i-1, i-1, k-1)
+    ),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+
+  if cdim > 1 then (
+    for k : 1 thru nf do
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad, &flux[~a]); ~%", basisStr, srFlds[k], (k-1)*NSurf),
+    printf(fh, "~%")
+  ),
+  printf(fh, "  return 3.0*rate/dx[~a]; ~%", dir-1),
+  printf(fh, "} ~%")
+)$
+
+/* Flux of a face on an edge of the domain along direction dir, between the trace of the boundary
+   cell and the exterior state:
+   gr_euler_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, map_ext, edge_sign,
+   ext_side, ext_sign, fluid_skin, flux). The trace of the boundary cell on one of its faces is the
+   even part of the expansion along dir plus the side of the face (-1 or +1) times its odd part. */
+calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
+  [srFlds, nf, pre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf,
+   basisStr, k, i, t, traces, fld_e, up_e, lo_e, even_n, odd_n],
+
+  srFlds : srEulerFlds(isUltraRel),
+  nf : length(srFlds),
+  pre : grEulerPrefix(isUltraRel),
+  parType : sconcat("gkyl_", pre, "_inp"),
+  eosArg : if isUltraRel then "par->gas_gamma" else "&par->eos",
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  cv : varsC[dir],
+  [surfVars, bSurf, surfNodes] : grEulerSurf(dir, cdim, basisFun, varsC),
+  NSurf : length(bSurf),
+  numNodes : length(surfNodes),
+  basisStr : sconcat(basisFun, "_", cdim, "x", "_p1"),
+
+  printf(fh, "#include <gkyl_~a_kernels.h> ~%", pre),
+  if cdim > 1 then
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim),
+  printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, ~%", funcNm, parType),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
+  printf(fh, "  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign, ~%"),
+  printf(fh, "  const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  if isUltraRel then
+    printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the face.~%")
+  else
+    printf(fh, "  // par:        Riemann solver and equation of state of the flux at the face.~%"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printGrEulerFaceGeomComments(fh, numNodes, "rjac[0] of the cell left of the face, rjac[1] of the cell right of it"),
+  printf(fh, "  // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell~%"),
+  printf(fh, "  //             on its side ext_side.~%"),
+  printf(fh, "  // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
+  printf(fh, "  //             the upper edge (the boundary cell is left of it).~%"),
+  printf(fh, "  // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower~%"),
+  printf(fh, "  //             face; +1: its upper face).~%"),
+  printf(fh, "  // ext_sign:   Factor of the normal momentum of the exterior state (-1: the mirror image in~%"),
+  printf(fh, "  //             the frame of the face).~%"),
+  printf(fh, "  // fluid_skin: ~a, Fluid state of the boundary cell (momentum~%", grEulerStateStr(isUltraRel)),
+  printf(fh, "  //             with the index down in the basis of the chart).~%"),
+  printf(fh, "  // flux:       Output surface expansion of the flux, along the direction of the grid~%"),
+  printf(fh, "  //             (~a, ~a modes each).~%", srEulerFluxStr(isUltraRel), NSurf),
+  printf(fh, "  // Returns the CFL rate of the face.~%"),
+  printf(fh, "~%"),
+  printf(fh, "  const double es = edge_sign; ~%"),
+  printf(fh, "  // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the~%"),
+  printf(fh, "  // upper edge.~%"),
+  printf(fh, "  const int side = (1 - edge_sign)/2; ~%"),
+  printf(fh, "  // The same for the face of the exterior trace: rjac[1] on the lower face of the cell, rjac[0]~%"),
+  printf(fh, "  // on its upper face.~%"),
+  printf(fh, "  const double es_ext = ext_side; ~%"),
+  printf(fh, "  const int side_ext = (1 - ext_side)/2; ~%"),
+  printf(fh, "~%"),
+  for k : 1 thru nf do
+    printf(fh, "  const double *~a_skin = &fluid_skin[~a]; ~%", srFlds[k], (k-1)*NC),
+  printf(fh, "~%"),
+
+  /* Traces of the boundary cell at the nodes of the face (q) and of the face of the exterior
+     trace (q_ext). */
+  traces : [["q", "es"], ["q_ext", "es_ext"]],
+  for t in traces do
+    printf(fh, "  double ~a[~a][~a]; ~%", t[1], numNodes, nf),
+  for k : 1 thru nf do (
+    fld_e : doExpand1(eval_string(sconcat(srFlds[k], "_skin")), bC),
+    up_e : subst(cv=1, fld_e),
+    lo_e : subst(cv=-1, fld_e),
+    even_n : if cdim = 1 then [(up_e+lo_e)/2] else evAtNodes((up_e+lo_e)/2, surfNodes, surfVars),
+    odd_n : if cdim = 1 then [(up_e-lo_e)/2] else evAtNodes((up_e-lo_e)/2, surfNodes, surfVars),
+    for i : 1 thru numNodes do (
+      for t in traces do
+        printf(fh, "  ~a[~a][~a] = (~a)+~a*(~a); ~%", t[1], i-1, k-1, float(expand(even_n[i])), t[2], float(expand(odd_n[i])))
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  /* Flux at each node in the frame of the node, returned to the basis of the chart:
+     flux_n[k][i] for component k and node i. */
+  printf(fh, "  double flux_n[~a][~a]; ~%", nf, numNodes),
+  printf(fh, "  double rate = 0.0; ~%"),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
+  printf(fh, "    const double rjac = map[i].rjac[side]; ~%"),
+  printf(fh, "    const double rjac_ext = map_ext[i].rjac[side_ext]; ~%"),
+  printf(fh, "    double q_local[~a], q_ext_local[~a], fhat_local[~a], fhat[~a]; ~%", nf, nf, nf, nf),
+  printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
+  printf(fh, "      q[i][k] *= rjac; ~%"),
+  printf(fh, "      q_ext[i][k] *= rjac_ext; ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", pre),
+  printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); ~%", pre),
+  printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, ~a, frame[i].lenr, frame[i].shift[0], ~%", pre, eosArg),
+  printf(fh, "      edge_sign, ext_sign, q_local, q_ext_local, fhat_local); ~%"),
+  printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
+  printf(fh, "    ~a_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); ~%", pre),
+  printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
+  printf(fh, "      flux_n[k][i] = fhat[k]; ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+  for k : 1 thru nf do (
+    if cdim = 1 then
+      printf(fh, "  flux[~a] = flux_n[~a][0]; ~%", k-1, k-1)
+    else
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_n[~a], &flux[~a]); ~%", basisStr, k-1, (k-1)*NSurf)
+  ),
+  printf(fh, "~%"),
+  printf(fh, "  return 3.0*rate/dx[~a]; ~%", dir-1),
   printf(fh, "} ~%")
 )$
 
@@ -194,7 +459,8 @@ calcFluidGrPositivity(fh, funcNm, cdim, isUltraRel) := block(
   printf(fh, "  // frame_lo: [d] Frames of the ~a surface Gauss-Legendre nodes of the lower face of direction d. ~%", NF),
   printf(fh, "  // frame_up: [d] Frames of the ~a surface Gauss-Legendre nodes of the upper face of direction d. ~%", NF),
   printf(fh, "  //           A face on an axis of the chart has frames with lenr = 0: its nodes are left out. ~%"),
-  printf(fh, "  // fluid:    In/out fluid state sqrt(gamma) ~a; the slopes are scaled toward the cell averages. ~%", srEulerStateStr(isUltraRel)),
+  printf(fh, "  // fluid:    In/out fluid state ~a (J the Jacobian of the map times sqrt(gamma)); the slopes are ~%", grEulerStateStr(isUltraRel)),
+  printf(fh, "  //           scaled toward the cell averages. ~%"),
   if isUltraRel then (
     printf(fh, "  // Returns -1 (cell average inadmissible at a point: nothing done), 2 (all slopes scaled for q), ~%"),
     printf(fh, "  // 0 when untouched. ~%")

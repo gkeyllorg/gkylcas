@@ -122,10 +122,9 @@ srEulerKernels(ultraRel) := block([out, c, cs, dir],
 
 /* General relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
    space the volume term (with the geometric source) and the positivity limiter,
-   then per direction the interface flux and the characteristic slope limiter; and
-   on a grid mapped by mapc2p (fluid-gr-euler-mapped.mac) the volume term, then per
-   direction the interface flux and the flux of a face of an edge with an exterior
-   state. The surface increments are those of the special relativistic kernels.
+   then per direction the interface flux, the flux of a face of an edge with an
+   exterior state and the characteristic slope limiter. The surface increments are
+   those of the special relativistic kernels.
    Name heads: gr_[ultra_rel_]euler_<x> and fluid_vars_gr_[ultra_rel_]<x>. */
 grEulerHead(x, ultraRel) := sconcat("gr_", if ultraRel then "ultra_rel_" else "", "euler_", x)$
 grFluidVarsHead(x, ultraRel) := sconcat("fluid_vars_gr_", if ultraRel then "ultra_rel_" else "", x)$
@@ -137,12 +136,8 @@ grEulerKernels(ultraRel) := block([out, c, cs, dir],
     out : endcons(fluidRecord("positivity", grFluidVarsHead("positivity", ultraRel), 0, cs, ultraRel), out),
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", grEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out),
+      out : endcons(fluidRecord("edge_flux_surf", grEulerHead("edge_flux_surf", ultraRel), dir, cs, ultraRel), out),
       out : endcons(fluidRecord("limiter", grFluidVarsHead("limiter", ultraRel), dir, cs, ultraRel), out)
-    ),
-    out : endcons(fluidRecord("mapped_vol", grEulerHead("mapped_vol", ultraRel), 0, cs, ultraRel), out),
-    for dir : 1 thru c do (
-      out : endcons(fluidRecord("mapped_flux_surf", grEulerHead("mapped_flux_surf", ultraRel), dir, cs, ultraRel), out),
-      out : endcons(fluidRecord("mapped_edge_flux_surf", grEulerHead("mapped_edge_flux_surf", ultraRel), dir, cs, ultraRel), out)
     )
   ),
   out
