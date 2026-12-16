@@ -1,128 +1,219 @@
-/* This script generates the kernels for the volume terms of Euler's equations. The CFL rate is
-   that of the faces (gkyl_dg_conf_flux_surf); the volume kernels return none. */
+/* Volume terms of Euler's equations (isIso = false) and of the isothermal Euler equations
+   (isIso = true), p = 1. The state is J [rho, S_x, S_y, S_z, E] ([rho, S_x, S_y, S_z] for the
+   isothermal gas), with J the Jacobian of the map of the grid and S_i the momentum with the
+   index down in the basis of the chart (rho u_i in the Cartesian chart):
+
+     d_t(J Q) + d_a(J e^a_j F^j(Q)) = 0,
+     F^j = [rho v^j, S_i v^j + p delta^j_i, (E + p) v^j], v^j = gamma^jk S_k / rho,
+
+   with e^a the dual vectors of the map and gamma^jk the inverse metric of the chart. The
+   geometry is that of the records of the grid (gkyl_dg_metric_records with polyOrder + 1
+   Gauss-Legendre nodes per direction); on a grid without a map the records are those of the
+   identity.
+
+   - euler_vol: the volume term, by the quadrature of the volume nodes. At a node the state is
+     the node value of the expansion (gkyl_dg_conf_nodal) and the flux along the direction a of
+     the grid is rjac J e^a_j F^j(q), with rjac the reciprocal of the projection of J at the
+     node (F^j is homogeneous of degree one in the state). It returns no CFL rate: the rate is
+     that of the faces.
+   - euler_chart_source: the momentum source of a chart whose metric varies, for a state
+     J sqrt(gamma) Q with the records of gkyl_dg_metric_records made with map_with_sqrt_det
+     (rjac the reciprocal of the projection of J sqrt(gamma)):
+
+       J sqrt(gamma) s_i = (1/2) J sqrt(gamma) rho v^j v^k d_i gamma_jk + p g_i,
+
+     by the quadrature of the volume nodes, with d_i gamma_jk the gradient of the metric of the
+     chart and g_i the pressure factor of the records at the node (gkyl_dg_chart_source): the
+     weak divergence of J sqrt(gamma) e^a_i taken with the quadrature of the fluxes, which stands
+     for J d_i sqrt(gamma), so that a gas at rest with a uniform pressure stays at rest. The
+     first term is homogeneous of degree one in the state and takes the node values of the
+     state; the pressure is rjac times that of the node values. */
 
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$
+load(stringproc)$
+load("core/nodal_operations/nodal_functions.mac")$
 fpprec : 24$
 
-lhs : [outrho, outrhoux, outrhouy, outrhouz, outenergy]$
+cvars : [x, y, z]$
+eulerFlds : ["rho", "rhoux", "rhouy", "rhouz", "energy"]$
 
-/* isIso = false: Euler, [rho, rho ux, rho uy, rho uz, energy]. isIso = true: isothermal Euler,
-   [rho, rho ux, rho uy, rho uz], with the pressure p = vt^2 rho of the pressure kernel. */
-calcEulerVolUpdater(fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
-  [numEq,varsC,bC,NC,cid,dx1,
-   rho_e,rhoux_e,rhouy_e,rhouz_e,rhou_e,energy_e,
-   ux_e,uy_e,uz_e,u_e,p_e,
-   t1,t2,t3,t4,t5,volTerms,vol,expr],
+/* Comment line of the state of a kernel argument. */
+eulerStateStr(isIso) := if isIso then "J [rho, S_x, S_y, S_z]" else "J [rho, S_x, S_y, S_z, E]"$
 
-  kill(varsC, bC),
-
-  dx1 : [dx10, dx11, dx12],
-
-  /* Load basis of dimensionality requested. */
-  [varsC,bC] : loadBasis(basisFun, cdim, polyOrder),
-
-  /* Number of basis monomials. */
-  NC : length(bC),
+/* Volume term: euler_vol_<c>x_<basis>_p1(gas_gamma, dxv, metric, map, fluid, out)
+   (iso_euler_vol..., with the thermal speed vt). */
+calcEulerVol(fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
+  [numEq, param, varsC, bC, NC, nodes, NN, d, k, n, m, i, vol, dpsi, flx, sub, cs],
 
   numEq : if isIso then 4 else 5,
-  if isIso then
-    printf(fh, "#include <gkyl_iso_euler_kernels.h> ~%")
-  else
-    printf(fh, "#include <gkyl_euler_kernels.h> ~%"),
+  param : if isIso then "vt" else "gas_gamma",
 
-  printf(fh, "GKYL_CU_DH void ~a_p~a(const double *w, const double *dxv, const double *jacob_pos,
-    const double *u, const double *p, const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%", funcNm, polyOrder),
-  printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+  nodes : gaussOrd(polyOrder+1, cdim),
+  NN : length(nodes),
+
+  printf(fh, "GKYL_CU_DH void ~a(double ~a, const double *dxv,~%", funcNm, param),
+  printf(fh, "    const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map,~%"),
+  printf(fh, "    const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
+  if isIso then
+    printf(fh, "  // vt:        Thermal speed.~%")
+  else
+    printf(fh, "  // gas_gamma: Adiabatic index.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
-  printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of ~a equal~%", polyOrder+1),
-  printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
-  printf(fh, "  // u:         Input flow velocity [ux, uy, uz].~%"),
-  if isIso then (
-    printf(fh, "  // p:         Input pressure (vt^2 rho).~%"),
-    printf(fh, "  // fluid:     [rho, rho ux, rho uy, rho uz], Fluid input state vector.~%")
-  ) else (
-    printf(fh, "  // p:         Input pressure.~%"),
-    printf(fh, "  // fluid:     [rho, rho ux, rho uy, rho uz, E], Fluid input state vector.~%")
-  ),
+  printf(fh, "  // metric:    Metric of the chart at the ~a volume Gauss-Legendre nodes (node order of~%", NN),
+  printf(fh, "  //            gkyl_dg_conf_nodal): node n takes metric[n].~%"),
+  printf(fh, "  // map:       Terms of the map of the grid at the same nodes: node n takes map[n].~%"),
+  printf(fh, "  // fluid:     ~a, Fluid input state vector (momentum with the~%", eulerStateStr(isIso)),
+  printf(fh, "  //            index down in the basis of the chart).~%"),
   printf(fh, "  // out:       Incremented output.~%"),
   printf(fh, "~%"),
-  for dir : 1 thru cdim do (
-    printf(fh, "  double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dir-1, dir-1, (polyOrder+1)*(dir-1))
+  for d : 1 thru cdim do
+    printf(fh, "  const double dx1~a = 2.0/dxv[~a]; ~%", d-1, d-1),
+  printf(fh, "~%"),
+
+  /* Node values of the state, by the conversion of gkyl_dg_conf_nodal. */
+  printf(fh, "  double qn[~a]; ~%", numEq*NN),
+  for m : 1 thru numEq do
+    printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
+  printf(fh, "~%"),
+
+  /* Flux of each direction of the grid at the nodes, flux<d>[m*NN + n]. */
+  for d : 1 thru cdim do
+    printf(fh, "  double flux~a[~a]; ~%", cvars[d], numEq*NN),
+  printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", NN),
+  printf(fh, "    const double *gi = metric[n].metric_inv; ~%"),
+  printf(fh, "    const double rjac = map[n].rjac; ~%"),
+  printf(fh, "    const double rho = qn[n], sx = qn[~a + n], sy = qn[~a + n], sz = qn[~a + n]; ~%", NN, 2*NN, 3*NN),
+  if not isIso then
+    printf(fh, "    const double en = qn[~a + n]; ~%", 4*NN),
+  printf(fh, "    // Velocity with the index up, v^j = gamma^jk S_k / rho, and the pressure. ~%"),
+  printf(fh, "    const double rrho = 1.0/rho; ~%"),
+  printf(fh, "    const double vx = (gi[0]*sx + gi[1]*sy + gi[2]*sz)*rrho; ~%"),
+  printf(fh, "    const double vy = (gi[1]*sx + gi[3]*sy + gi[4]*sz)*rrho; ~%"),
+  printf(fh, "    const double vz = (gi[2]*sx + gi[4]*sy + gi[5]*sz)*rrho; ~%"),
+  if isIso then
+    printf(fh, "    const double pr = vt*vt*rho; ~%")
+  else
+    printf(fh, "    const double pr = (gas_gamma - 1.0)*(en - 0.5*(sx*vx + sy*vy + sz*vz)); ~%"),
+  printf(fh, "    const double pj = rjac*pr; ~%"),
+  for d : 1 thru cdim do (
+    cs : cvars[d],
+    printf(fh, "    // Direction ~a of the grid: rjac J e^~a_j F^j. ~%", cs, cs),
+    printf(fh, "    const double *je~a = map[n].jac_dual[~a]; ~%", cs, d-1),
+    printf(fh, "    const double w~a = rjac*(je~a[0]*vx + je~a[1]*vy + je~a[2]*vz); ~%", cs, cs, cs, cs),
+    printf(fh, "    flux~a[n] = rho*w~a; ~%", cs, cs),
+    printf(fh, "    flux~a[~a + n] = sx*w~a + pj*je~a[0]; ~%", cs, NN, cs, cs),
+    printf(fh, "    flux~a[~a + n] = sy*w~a + pj*je~a[1]; ~%", cs, 2*NN, cs, cs),
+    printf(fh, "    flux~a[~a + n] = sz*w~a + pj*je~a[2]; ~%", cs, 3*NN, cs, cs),
+    if not isIso then
+      printf(fh, "    flux~a[~a + n] = (en + pr)*w~a; ~%", cs, 4*NN, cs)
   ),
+  printf(fh, "  } ~%"),
   printf(fh, "~%"),
 
-  printf(fh, "  const double *rho = &fluid[~a]; ~%", 0*NC),
-  printf(fh, "  const double *rhoux = &fluid[~a]; ~%", 1*NC),
-  printf(fh, "  const double *rhouy = &fluid[~a]; ~%", 2*NC),
-  printf(fh, "  const double *rhouz = &fluid[~a]; ~%", 3*NC),
-  if not isIso then printf(fh, "  const double *energy = &fluid[~a]; ~%", 4*NC),
-  printf(fh, "~%"),
-
-  /* access flow velocity data */
-  printf(fh, "  const double *ux = &u[~a]; ~%", 0*NC),
-  printf(fh, "  const double *uy = &u[~a]; ~%", 1*NC),
-  printf(fh, "  const double *uz = &u[~a]; ~%", 2*NC),
-  printf(fh, "~%"),
-
-  printf(fh, "  double *outrho = &out[~a]; ~%", 0*NC),
-  printf(fh, "  double *outrhoux = &out[~a]; ~%", 1*NC),
-  printf(fh, "  double *outrhouy = &out[~a]; ~%", 2*NC),
-  printf(fh, "  double *outrhouz = &out[~a]; ~%", 3*NC),
-  if not isIso then printf(fh, "  double *outenergy = &out[~a]; ~%", 4*NC),
-  printf(fh, "~%"),
-
-  rho_e : doExpand1(rho, bC),
-  rhoux_e : doExpand1(rhoux, bC),
-  rhouy_e : doExpand1(rhouy, bC),
-  rhouz_e : doExpand1(rhouz, bC),
-  rhou_e : [rhoux_e,rhouy_e,rhouz_e],
-  energy_e : doExpand1(energy, bC),
-
-  /* Expand the flow u_i and the pressure p in the configuration space basis */
-  ux_e : doExpand1(ux, bC),
-  uy_e : doExpand1(uy, bC),
-  uz_e : doExpand1(uz, bC),
-  u_e : [ux_e, uy_e, uz_e],
-
-  p_e : doExpand1(p, bC),
-
-  /* Density update, flux = rho*u */
-  t1 : (t1 : 0, for dir : 1 thru cdim do (
-     t1 : t1 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhou_e[dir])
-     ),
-  t1),
-  /* Momentum update, flux = rho*u*u + pI, where I is the identity matrix */
-  t2 : (t2 : 0, for dir : 1 thru cdim do (
-     if (dir = 1) then (t2 : t2 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhoux_e*ux_e + p_e)),
-     if (dir = 2) then (t2 : t2 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhoux_e*uy_e)),
-     if (dir = 3) then (t2 : t2 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhoux_e*uz_e))
-     ),
-  t2),
-  t3 : (t3 : 0, for dir : 1 thru cdim do (
-     if (dir = 1) then (t3 : t3 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhouy_e*ux_e)),
-     if (dir = 2) then (t3 : t3 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhouy_e*uy_e + p_e)),
-     if (dir = 3) then (t3 : t3 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhouy_e*uz_e))
-     ),
-  t3),
-  t4 : (t4 : 0, for dir : 1 thru cdim do (
-     if (dir = 1) then (t4 : t4 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhouz_e*ux_e)),
-     if (dir = 2) then (t4 : t4 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhouz_e*uy_e)),
-     if (dir = 3) then (t4 : t4 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), rhouz_e*uz_e + p_e))
-     ),
-  t4),
-  /* Energy update, flux = (E + p)*u */
-  t5 : (t5 : 0, for dir : 1 thru cdim do (
-     t5 : t5 + dx1[dir]*calcInnerProdList(varsC, 1, diff(bC, varsC[dir]), (energy_e + p_e)*u_e[dir])
-     ),
-  t5),
-  volTerms : [t1,t2,t3,t4,t5],
+  /* Quadrature of the volume term: the Gauss-Legendre weights are 1 for 2 points per
+     direction. */
   for m : 1 thru numEq do (
-    vol : volTerms[m],
-    writeCIncrExprs1(lhs[m], vol),
+    printf(fh, "  double *out~a = &out[~a]; ~%", eulerFlds[m], (m-1)*NC),
+    vol : makelist(0, k, 1, NC),
+    for k : 1 thru NC do (
+      for n : 1 thru NN do (
+        sub : makelist(varsC[i] = nodes[n][i], i, 1, cdim),
+        for d : 1 thru cdim do (
+          dpsi : diff(bC[k], varsC[d]),
+          flx : arraymake(eval_string(sconcat("flux", cvars[d])), [(m-1)*NN + n-1]),
+          vol[k] : vol[k] + eval_string(sconcat("dx1", d-1))*subst(sub, dpsi)*flx
+        )
+      )
+    ),
+    writeCIncrExprs1(eval_string(sconcat("out", eulerFlds[m])), vol),
     printf(fh, "~%")
   ),
 
   printf(fh, "} ~%")
+)$
 
+/* Momentum source of a chart:
+   euler_chart_source_<c>x_<basis>_p1(gas_gamma, metric, map, src, fluid, out)
+   (iso_euler_chart_source..., with the thermal speed vt). */
+calcEulerChartSource(fh, funcNm, cdim, basisFun, polyOrder, isIso) := block(
+  [numEq, param, varsC, bC, NC, nodes, NN, k, n, m, i, incr, sub],
+
+  numEq : if isIso then 4 else 5,
+  param : if isIso then "vt" else "gas_gamma",
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
+  NC : length(bC),
+  nodes : gaussOrd(polyOrder+1, cdim),
+  NN : length(nodes),
+
+  printf(fh, "GKYL_CU_DH void ~a(double ~a,~%", funcNm, param),
+  printf(fh, "    const struct gkyl_gr_node_metric *metric, const struct gkyl_dg_map_vol *map,~%"),
+  printf(fh, "    const struct gkyl_dg_chart_source *src, const double *fluid,~%"),
+  printf(fh, "    double* GKYL_RESTRICT out) ~%{ ~%"),
+  if isIso then
+    printf(fh, "  // vt:        Thermal speed.~%")
+  else
+    printf(fh, "  // gas_gamma: Adiabatic index.~%"),
+  printf(fh, "  // metric:    Metric of the chart at the ~a volume Gauss-Legendre nodes (node order of~%", NN),
+  printf(fh, "  //            gkyl_dg_conf_nodal): node n takes metric[n].~%"),
+  printf(fh, "  // map:       Terms of the map of the grid at the same nodes: node n takes map[n].~%"),
+  printf(fh, "  // src:       Gradient of the metric of the chart and pressure factor at the same~%"),
+  printf(fh, "  //            nodes: node n takes src[n].~%"),
+  printf(fh, "  // fluid:     ~a, Fluid input state vector (momentum with the~%", eulerStateStr(isIso)),
+  printf(fh, "  //            index down in the basis of the chart; J that of the map times~%"),
+  printf(fh, "  //            sqrt(gamma)).~%"),
+  printf(fh, "  // out:       Incremented output.~%"),
+  printf(fh, "~%"),
+
+  printf(fh, "  double qn[~a]; ~%", numEq*NN),
+  for m : 1 thru numEq do
+    printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
+  printf(fh, "~%"),
+
+  /* Source of each momentum component at the nodes, source[i*NN + n]. */
+  printf(fh, "  double source[~a]; ~%", 3*NN),
+  printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", NN),
+  printf(fh, "    const double *gi = metric[n].metric_inv; ~%"),
+  printf(fh, "    const double rho = qn[n], sx = qn[~a + n], sy = qn[~a + n], sz = qn[~a + n]; ~%", NN, 2*NN, 3*NN),
+  if not isIso then
+    printf(fh, "    const double en = qn[~a + n]; ~%", 4*NN),
+  printf(fh, "    // Velocity with the index up, v^j = gamma^jk S_k / rho, and the pressure. ~%"),
+  printf(fh, "    const double rrho = 1.0/rho; ~%"),
+  printf(fh, "    const double vx = (gi[0]*sx + gi[1]*sy + gi[2]*sz)*rrho; ~%"),
+  printf(fh, "    const double vy = (gi[1]*sx + gi[3]*sy + gi[4]*sz)*rrho; ~%"),
+  printf(fh, "    const double vz = (gi[2]*sx + gi[4]*sy + gi[5]*sz)*rrho; ~%"),
+  if isIso then
+    printf(fh, "    const double pr = map[n].rjac*vt*vt*rho; ~%")
+  else
+    printf(fh, "    const double pr = map[n].rjac*(gas_gamma - 1.0)*(en - 0.5*(sx*vx + sy*vy + sz*vz)); ~%"),
+  printf(fh, "    for (int i = 0; i < 3; ++i) { ~%"),
+  printf(fh, "      // d_i gamma_jk in the order xx, xy, xz, yy, yz, zz. ~%"),
+  printf(fh, "      const double *dg = src[n].dmetric[i]; ~%"),
+  printf(fh, "      const double vdgv = dg[0]*vx*vx + dg[3]*vy*vy + dg[5]*vz*vz + 2.0*(dg[1]*vx*vy + dg[2]*vx*vz + dg[4]*vy*vz); ~%"),
+  printf(fh, "      source[i*~a + n] = 0.5*rho*vdgv + pr*src[n].press_fac[i]; ~%", NN),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Quadrature of the source against the basis: the Gauss-Legendre weights are 1 for 2
+     points per direction. */
+  for m : 2 thru 4 do (
+    printf(fh, "  double *out~a = &out[~a]; ~%", eulerFlds[m], (m-1)*NC),
+    incr : makelist(0, k, 1, NC),
+    for k : 1 thru NC do (
+      for n : 1 thru NN do (
+        sub : makelist(varsC[i] = nodes[n][i], i, 1, cdim),
+        incr[k] : incr[k] + subst(sub, bC[k])*source[(m-2)*NN + n-1]
+      )
+    ),
+    writeCIncrExprs1(eval_string(sconcat("out", eulerFlds[m])), incr),
+    printf(fh, "~%")
+  ),
+
+  printf(fh, "} ~%")
 )$

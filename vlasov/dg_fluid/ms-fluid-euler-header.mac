@@ -6,39 +6,27 @@
 load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
 load("util_maxima/kernel-declarations.mac")$
 
-/* Return type and arguments of each kernel family; the wall-flux and limiter terms read the
-   adiabatic index (Euler) or the thermal speed (isothermal Euler), the interface flux also the
-   Riemann solver. The interface and wall fluxes return the CFL rate of their face. The kernels
-   of a grid mapped by mapc2p read the metric, the frames and the terms of the map at the nodes
+/* Return type and arguments of each kernel family; the volume and limiter terms read the
+   adiabatic index (Euler) or the thermal speed (isothermal Euler), the fluxes of the faces also
+   the Riemann solver. The fluxes return the CFL rate of their face. The volume terms and the
+   fluxes read the metric, the frames and the terms of the map at the nodes
    (gkyl_dg_metric_records). */
 fluidSignatures(iso) := [
-  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    "const double *u", "const double *p", "const double *fluid", "double* GKYL_RESTRICT out"]]],
-  ["flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
-    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
-    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
-    "double* GKYL_RESTRICT flux"]]],
-  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
-  ["wall_flux", ["double", [if iso then "double vt" else "double gas_gamma", "const double *dx",
-    "const double *jacob_pos", "const struct gkyl_wave_cell_geom *geom", "const int edge",
-    "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
-  ["mapped_vol", ["void", [if iso then "double vt" else "double gas_gamma", "const double *dxv",
+  ["vol", ["void", [if iso then "double vt" else "double gas_gamma", "const double *dxv",
     "const struct gkyl_gr_node_metric *metric", "const struct gkyl_dg_map_vol *map",
     "const double *fluid", "double* GKYL_RESTRICT out"]]],
-  ["mapped_source", ["void", [if iso then "double vt" else "double gas_gamma",
+  ["chart_source", ["void", [if iso then "double vt" else "double gas_gamma",
     "const struct gkyl_gr_node_metric *metric", "const struct gkyl_dg_map_vol *map",
     "const struct gkyl_dg_chart_source *src", "const double *fluid", "double* GKYL_RESTRICT out"]]],
-  ["mapped_flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
+  ["flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
     "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
     "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
-  ["mapped_edge_flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
+  ["edge_flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
     "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
-    "const struct gkyl_dg_map_face *map_ext", "int edge_sign", "int ext_side", "double ext_sign",
-    "const double *fluid_skin", "double* GKYL_RESTRICT flux"]]],
-  ["mapped_wall_flux", ["double", [if iso then "double vt" else "double gas_gamma", "const double *dx",
-    "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map", "int edge_sign",
-    "const double *fluid_skin", "double* GKYL_RESTRICT flux_wall"]]],
+    "const struct gkyl_dg_map_face *map_ext", "int edge_sign", "int ext_side",
+    "enum gkyl_fluid_edge_type edge_type", "const double *fluid_skin", "double* GKYL_RESTRICT flux"]]],
+  ["surf", ["double", ["const double *w", "const double *dxv", "const double *flux_l",
+    "const double *flux_r", "double* GKYL_RESTRICT out"]]],
   ["integrated", ["void", ["const double *fluid", "const double* u_i", "const double* p_ij",
     "double* GKYL_RESTRICT int_fluid_vars"]]],
   ["source", ["void", ["const double* app_accel", "const double* fluid", "double* GKYL_RESTRICT out"]]],
@@ -69,12 +57,9 @@ printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; } gkyl_euler_inp; ~%")$
 printf(fh, "~%")$
 
-for kl in [["Volume terms (dg_fluid/ms-fluid-euler-vol.mac).", eulerVolKernels(false)],
-           ["Surface terms: interface flux and surface increments (dg_fluid/ms-fluid-euler-surf.mac).", eulerSurfKernels(false)],
-           ["Absorbing wall: flux of a wall face (dg_fluid/ms-fluid-euler-wall-flux.mac).",
-            eulerWallFluxKernels(false)],
-           ["Grid mapped by mapc2p: volume term, chart source and face fluxes (dg_fluid/ms-fluid-euler-mapped.mac).",
-            eulerMappedKernels(false)],
+for kl in [["Volume terms: fluxes and chart source (dg_fluid/ms-fluid-euler-vol.mac).", eulerVolKernels(false)],
+           ["Surface terms: interface flux, edge flux and surface increments (dg_fluid/ms-fluid-euler-surf.mac).",
+            eulerSurfKernels(false)],
            ["Integrated variables, also of isothermal Euler (dg_fluid/ms-fluid-vars-int.mac).", fluidIntegratedKernels()],
            ["Explicit sources (dg_fluid/ms-fluid-vars-source.mac).", fluidSourceKernels(false)],
            ["Slope limiter (dg_fluid/ms-fluid-vars-limiter.mac).", fluidLimiterKernels(false)],
@@ -98,12 +83,9 @@ printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "typedef struct { enum gkyl_wv_iso_euler_rp rp_type; double vt; } gkyl_iso_euler_inp; ~%")$
 printf(fh, "~%")$
 
-for kl in [["Volume terms (dg_fluid/ms-fluid-iso-euler.mac).", eulerVolKernels(true)],
-           ["Surface terms: interface flux and surface increments (dg_fluid/ms-fluid-iso-euler.mac).", eulerSurfKernels(true)],
-           ["Absorbing wall: flux of a wall face (dg_fluid/ms-fluid-euler-wall-flux.mac).",
-            eulerWallFluxKernels(true)],
-           ["Grid mapped by mapc2p: volume term, chart source and face fluxes (dg_fluid/ms-fluid-euler-mapped.mac).",
-            eulerMappedKernels(true)],
+for kl in [["Volume terms: fluxes and chart source (dg_fluid/ms-fluid-iso-euler.mac).", eulerVolKernels(true)],
+           ["Surface terms: interface flux, edge flux and surface increments (dg_fluid/ms-fluid-iso-euler.mac).",
+            eulerSurfKernels(true)],
            ["Explicit sources (dg_fluid/ms-fluid-iso-euler.mac).", fluidSourceKernels(true)],
            ["Slope limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidLimiterKernels(true)],
            ["Vertex positivity limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidPositivityKernels(true)],
