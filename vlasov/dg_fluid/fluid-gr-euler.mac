@@ -28,13 +28,14 @@
      sqrt(gamma)), and the flux returns to the basis of the chart with the reciprocal triple. It
      returns the CFL rate of the interface, the largest over the nodes of
      (2p+1) max(rjac_l, rjac_r) s / dx, with s the largest |lenr lambda - shift| of the node.
-   - gr_euler_edge_flux_surf: the same flux on a face of an edge of the domain, between the
-     trace of the boundary cell and the exterior state. The exterior state at a node is the trace
-     of the boundary cell at the same node of its face on the side ext_side, divided by the trace
-     of the projection of J there and taken to the frame of the node of the edge with its
-     components as they are (the momentum with the index down in the basis of the chart), with its
-     normal momentum times ext_sign. A copy takes the face opposite to the edge and +1, a
-     reflecting edge the face of the edge and -1.
+   - gr_euler_edge_flux_surf: the same flux on a face of an edge of the domain
+     (gr_euler_edge_numerical_flux), for the trace of the boundary cell. With is_wall = 1 the edge
+     is a wall at rest in the coordinates of the spacetime: the Riemann flux between the state and
+     its mirror image in the rest frame of the wall. With is_wall = 0 it is open: the Riemann flux
+     between the state and the exterior state, the trace of the boundary cell at the same node of
+     its face on the side ext_side, divided by the trace of the projection of J there and taken to
+     the frame of the node of the edge with its components as they are (the momentum with the
+     index down in the basis of the chart). A copy takes the face opposite to the edge.
    - the positivity limiter at the points where the scheme reads the state, the interior and the
      surface Gauss-Legendre nodes of a cell, each with the admissible set of the special
      relativistic system for the components of the state in the orthonormal frame of the point.
@@ -286,7 +287,7 @@ calcGrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
 /* Flux of a face on an edge of the domain along direction dir, between the trace of the boundary
    cell and the exterior state:
    gr_euler_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, map_ext, edge_sign,
-   ext_side, ext_sign, fluid_skin, flux). The trace of the boundary cell on one of its faces is the
+   ext_side, is_wall, fluid_skin, flux). The trace of the boundary cell on one of its faces is the
    even part of the expansion along dir plus the side of the face (-1 or +1) times its odd part. */
 calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   [srFlds, nf, pre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf,
@@ -312,7 +313,7 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim),
   printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, ~%", funcNm, parType),
   printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
-  printf(fh, "  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, double ext_sign, ~%"),
+  printf(fh, "  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall, ~%"),
   printf(fh, "  const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%"),
   if isUltraRel then
     printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the face.~%")
@@ -326,8 +327,8 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   printf(fh, "  //             the upper edge (the boundary cell is left of it).~%"),
   printf(fh, "  // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower~%"),
   printf(fh, "  //             face; +1: its upper face).~%"),
-  printf(fh, "  // ext_sign:   Factor of the normal momentum of the exterior state (-1: the mirror image in~%"),
-  printf(fh, "  //             the frame of the face).~%"),
+  printf(fh, "  // is_wall:    1: the edge is a wall at rest in the coordinates of the spacetime; 0: it is open~%"),
+  printf(fh, "  //             to the exterior state.~%"),
   printf(fh, "  // fluid_skin: ~a, Fluid state of the boundary cell (momentum~%", grEulerStateStr(isUltraRel)),
   printf(fh, "  //             with the index down in the basis of the chart).~%"),
   printf(fh, "  // flux:       Output surface expansion of the flux, along the direction of the grid~%"),
@@ -381,7 +382,7 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", pre),
   printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); ~%", pre),
   printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, ~a, frame[i].lenr, frame[i].shift[0], ~%", pre, eosArg),
-  printf(fh, "      edge_sign, ext_sign, q_local, q_ext_local, fhat_local); ~%"),
+  printf(fh, "      edge_sign, is_wall, q_local, q_ext_local, fhat_local); ~%"),
   printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
   printf(fh, "    ~a_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); ~%", pre),
   printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
