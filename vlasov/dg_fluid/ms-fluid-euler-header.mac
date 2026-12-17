@@ -23,6 +23,7 @@ fluidSignatures(iso) := [
     "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
   ["edge_flux_surf", ["double", [if iso then "const gkyl_iso_euler_inp *par" else "const gkyl_euler_inp *par",
     "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
+    "const struct gkyl_gr_face_frame *frame_ext",
     "const struct gkyl_dg_map_face *map_ext", "int edge_sign", "int ext_side",
     "enum gkyl_fluid_edge_type edge_type", "const double *fluid_skin", "double* GKYL_RESTRICT flux"]]],
   ["surf", ["double", ["const double *w", "const double *dxv", "const double *flux_l",

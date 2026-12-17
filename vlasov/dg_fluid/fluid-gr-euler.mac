@@ -283,9 +283,10 @@ calcGrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
 
 /* Flux of a face on an edge of the domain along direction dir, between the trace of the boundary
    cell and the exterior state:
-   gr_euler_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, map_ext, edge_sign,
-   ext_side, is_wall, fluid_skin, flux). The trace of the boundary cell on one of its faces is the
-   even part of the expansion along dir plus the side of the face (-1 or +1) times its odd part. */
+   gr_euler_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, frame_ext, map_ext,
+   edge_sign, ext_side, is_wall, fluid_skin, flux). The trace of the boundary cell on one of its
+   faces is the even part of the expansion along dir plus the side of the face (-1 or +1) times its
+   odd part. */
 calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   [srFlds, nf, pre, parType, eosArg, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf,
    basisStr, k, i, t, traces, fld_e, up_e, lo_e, even_n, odd_n],
@@ -310,7 +311,8 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim),
   printf(fh, "GKYL_CU_DH double ~a(const ~a *par, const double *dx, ~%", funcNm, parType),
   printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
-  printf(fh, "  const struct gkyl_dg_map_face *map_ext, int edge_sign, int ext_side, int is_wall, ~%"),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame_ext, const struct gkyl_dg_map_face *map_ext, ~%"),
+  printf(fh, "  int edge_sign, int ext_side, int is_wall, ~%"),
   printf(fh, "  const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%"),
   if isUltraRel then
     printf(fh, "  // par:        Riemann solver and adiabatic index of the flux at the face.~%")
@@ -318,6 +320,8 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
     printf(fh, "  // par:        Riemann solver and equation of state of the flux at the face.~%"),
   printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
   printGrEulerFaceGeomComments(fh, numNodes, "rjac[0] of the cell left of the face, rjac[1] of the cell right of it"),
+  printf(fh, "  // frame_ext:  Legs along which the momentum of the exterior trace is taken at the same nodes:~%"),
+  printf(fh, "  //             norm, tau1, tau2 of frame_ext[i] at node i (the rest is not read).~%"),
   printf(fh, "  // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell~%"),
   printf(fh, "  //             on its side ext_side.~%"),
   printf(fh, "  // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
@@ -377,7 +381,7 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   printf(fh, "      q_ext[i][k] *= rjac_ext; ~%"),
   printf(fh, "    } ~%"),
   printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", pre),
-  printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q_ext[i], q_ext_local); ~%", pre),
+  printf(fh, "    ~a_frame_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); ~%", pre),
   printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, ~a, frame[i].lenr, frame[i].shift[0], ~%", pre, eosArg),
   printf(fh, "      edge_sign, is_wall, q_local, q_ext_local, fhat_local); ~%"),
   printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
