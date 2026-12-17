@@ -33,11 +33,7 @@ fluidSignatures(iso) := [
   ["em_source", ["double", ["const double* qmem", "const double* omega_p_sq", "const double* fluid",
     "double* GKYL_RESTRICT out"]]],
   ["limiter", ["void", ["double limiter_fac", if iso then "double vt" else "double gas_gamma", "const struct gkyl_wave_cell_geom *geom",
-    "double *fluid_l", "double *fluid_c", "double *fluid_r"]]],
-  ["positivity", ["int", ["double eps", "double* GKYL_RESTRICT fluid"]]],
-  ["chart_positivity", ["int", ["double eps", "const struct gkyl_gr_node_metric *metric",
-    "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
-    "double* GKYL_RESTRICT fluid"]]]
+    "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
 ]$
 
 decorator : "GKYL_CU_DH "$
@@ -62,9 +58,7 @@ for kl in [["Volume terms: fluxes and chart source (dg_fluid/ms-fluid-euler-vol.
             eulerSurfKernels(false)],
            ["Integrated variables, also of isothermal Euler (dg_fluid/ms-fluid-vars-int.mac).", fluidIntegratedKernels()],
            ["Explicit sources (dg_fluid/ms-fluid-vars-source.mac).", fluidSourceKernels(false)],
-           ["Slope limiter (dg_fluid/ms-fluid-vars-limiter.mac).", fluidLimiterKernels(false)],
-           ["Vertex positivity limiter (dg_fluid/ms-fluid-vars-positivity.mac).", fluidPositivityKernels(false)],
-           ["Positivity limiter at the nodes of a chart (dg_fluid/ms-fluid-vars-positivity.mac).", fluidChartPositivityKernels(false)]] do
+           ["Slope limiter (dg_fluid/ms-fluid-vars-limiter.mac).", fluidLimiterKernels(false)]] do
   printKernelDeclarations(fh, decorator, kl[1], kl[2], fluidSignatures(false), fluidKernelGroup)$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
@@ -87,9 +81,7 @@ for kl in [["Volume terms: fluxes and chart source (dg_fluid/ms-fluid-iso-euler.
            ["Surface terms: interface flux, edge flux and surface increments (dg_fluid/ms-fluid-iso-euler.mac).",
             eulerSurfKernels(true)],
            ["Explicit sources (dg_fluid/ms-fluid-iso-euler.mac).", fluidSourceKernels(true)],
-           ["Slope limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidLimiterKernels(true)],
-           ["Vertex positivity limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidPositivityKernels(true)],
-           ["Positivity limiter at the nodes of a chart (dg_fluid/ms-fluid-iso-euler.mac).", fluidChartPositivityKernels(true)]] do
+           ["Slope limiter (dg_fluid/ms-fluid-iso-euler.mac).", fluidLimiterKernels(true)]] do
   printKernelDeclarations(fh, decorator, kl[1], kl[2], fluidSignatures(true), fluidKernelGroup)$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$

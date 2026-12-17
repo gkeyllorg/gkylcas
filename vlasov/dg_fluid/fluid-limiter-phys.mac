@@ -1,8 +1,10 @@
-/* Kernels that take the state of a DG fluid to the physical state of its slope limiter
-   (vlasov/zero/gkyl_dg_fluid_limiter.h) and the change of the physical state back, p = 1, for a
-   scalar density and for the momentum of any system. The evolved state is J times the state of the
-   system, with J the Jacobian of the records of the grid and the momentum S_i with its index down.
-   The physical state q has the values at the interior Gauss-Legendre nodes
+/* Kernels of the limiters of the DG fluids (vlasov/zero/gkyl_dg_fluid_limiter.h), p = 1, that serve
+   every system: those that take the evolved state to the physical state of the slope limiter and
+   the change of the physical state back, for a scalar density and for the momentum, and those that
+   evaluate one component of the state at the points of the positivity limiter. The evolved state
+   is J times the state of the system, with J the Jacobian of the records of the grid and the
+   momentum S_i with its index down. The physical state q has the values at the interior
+   Gauss-Legendre nodes
 
      q = J^-1 s  (a scalar),   q_a = J^-1 e_a^i S_i  (the momentum),
 
@@ -145,5 +147,58 @@ calcFluidLimChange(fh, funcNm, cdim, isVector) := block([nn, numComp, vals],
     vals : makelist(sconcat("jac[", n, "]*(dn[", n, "] - beta)"), n, 0, nn-1)),
   printf(fh, "~%"),
   fluidLimToModal(fh, "fluid", "+=", 1, vals, numComp, cdim),
+  printf(fh, "} ~%")
+)$
+
+/* Print the values vals at the points x_j = +-s_j of an expansion (times 2^(cdim/2)), with
+   s_j = 1/sqrt(3) (the Gauss-Legendre nodes) or, in the directions of the list dirs (from 0), 1
+   (the faces): a factor sqrt(3) of the coefficients that are linear in these directions, then one
+   sum/difference sweep per direction. The value of the tensor index n (bit j set where x_j > 0)
+   goes to vals[point(n)]. */
+fluidLimPointVals(fh, cdim, dirs, point) := block([nn, modeMap, coeffs, n],
+  nn : 2^cdim,
+  modeMap : fluidLimModeMap(cdim),
+  coeffs : makelist(block([e, num],
+    e : confNodalBits(n, cdim),
+    num : lsum(e[j+1], j, dirs),
+    sconcat(if num = 0 then "" else sconcat(float(sqrt(3)^num), "*"), "fluid[", modeMap[n+1], "]")
+  ), n, 0, nn-1),
+  printf(fh, "  { ~%"),
+  confNodalPrintArray(fh, "    ", "t0", coeffs),
+  confNodalSweeps(fh, "    ", cdim, 1, true),
+  for n : 0 thru nn-1 do
+    printf(fh, "    vals[~a] = t~a[~a]; ~%", point(n), cdim, n),
+  printf(fh, "  } ~%")
+)$
+
+/* Values of one component of the evolved state at the points of the positivity limiter, times
+   2^(cdim/2): vertices(fluid, vals), the 2^cdim vertices of the cell in row-major order, and
+   nodes(fluid, vals), the 2^cdim interior Gauss-Legendre nodes and then, direction by direction,
+   the 2^(cdim-1) surface Gauss-Legendre nodes of the lower and of the upper face, each set in
+   row-major order. */
+calcFluidLimVertices(fh, funcNm, cdim) := (
+  printf(fh, "#include <gkyl_fluid_limiter_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *fluid, double* GKYL_RESTRICT vals) ~%{ ~%", funcNm),
+  printf(fh, "  // fluid: component of the evolved state. ~%"),
+  printf(fh, "  // vals[k]: its value at vertex k of the cell (row-major), times 2^(~a/2). ~%~%", cdim),
+  fluidLimPointVals(fh, cdim, makelist(j, j, 0, cdim-1), lambda([n], confNodalNodeIndex(n, cdim))),
+  printf(fh, "} ~%")
+)$
+
+calcFluidLimNodes(fh, funcNm, cdim) := block([nn, ns, d],
+  nn : 2^cdim,
+  ns : 2^(cdim-1),
+  printf(fh, "#include <gkyl_fluid_limiter_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *fluid, double* GKYL_RESTRICT vals) ~%{ ~%", funcNm),
+  printf(fh, "  // fluid: component of the evolved state. ~%"),
+  printf(fh, "  // vals[k]: its values times 2^(~a/2), at interior Gauss-Legendre node k for k < ~a, then at the ~%", cdim, nn),
+  printf(fh, "  //   ~a surface Gauss-Legendre nodes of the lower and of the upper face of each direction. ~%~%", ns),
+  fluidLimPointVals(fh, cdim, [], lambda([n], confNodalNodeIndex(n, cdim))),
+  for d : 0 thru cdim-1 do
+    fluidLimPointVals(fh, cdim, [d], lambda([n], block([e, snode, j],
+      e : confNodalBits(n, cdim),
+      snode : 0,
+      for j : 0 thru cdim-1 do if j # d then snode : 2*snode + e[j+1],
+      nn + (2*d + e[d+1])*ns + snode))),
   printf(fh, "} ~%")
 )$

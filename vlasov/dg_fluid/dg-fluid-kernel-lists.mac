@@ -6,8 +6,7 @@
      fluidSourceKernels(iso)        -> ms-fluid-vars-source.mac (Euler)
      fluidLimiterKernels(iso)       -> ms-fluid-vars-limiter.mac (Euler)
      fluidLimiterPhysKernels()      -> ms-fluid-limiter-phys.mac (every system)
-     fluidPositivityKernels(iso)    -> ms-fluid-vars-positivity.mac (Euler)
-     fluidChartPositivityKernels(iso) -> ms-fluid-vars-positivity.mac (Euler)
+     fluidLimiterPointKernels()     -> ms-fluid-limiter-phys.mac (every system)
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
      srEulerKernels(ultraRel)       -> ms-fluid-sr-euler.mac (both)
      grEulerKernels(ultraRel)       -> ms-fluid-gr-euler.mac (both)
@@ -22,8 +21,9 @@
    list, in gkyl_sr_euler_kernels.h and gkyl_sr_ultra_rel_euler_kernels.h;
    ms-fluid-gr-euler.mac does the same for the general relativistic Euler
    kernels, in gkyl_gr_euler_kernels.h and gkyl_gr_ultra_rel_euler_kernels.h. The
-   kernels between the evolved and the physical state of the slope limiter, which serve
-   every system, are declared by their driver in gkyl_fluid_limiter_kernels.h. The
+   kernels between the evolved and the physical state of the slope limiter and those that
+   evaluate the state at the points of the positivity limiter, which serve every system,
+   are declared by their driver in gkyl_fluid_limiter_kernels.h. The
    fluid-EM coupling kernels (ms-fluid-em-coupling.mac) are declared by their
    own driver, in the loop that generates them.
 
@@ -82,15 +82,15 @@ fluidLimiterPhysKernels() := fluidCellKernels([["phys_scalar", "fluid_limiter_ph
                                                ["phys_vector", "fluid_limiter_phys_vector"],
                                                ["change_scalar", "fluid_limiter_change_scalar"],
                                                ["change_vector", "fluid_limiter_change_vector"]], false)$
-fluidPositivityKernels(iso) := fluidCellKernels([["positivity", fluidVarsHead("positivity", iso)]], iso)$
-/* Positivity limiter in a chart whose metric varies, at the volume and surface nodes. */
-fluidChartPositivityKernels(iso) := fluidCellKernels([["chart_positivity", fluidVarsHead("chart_positivity", iso)]], iso)$
+/* One component of the evolved state at the points of the positivity limiter: the vertices, or the
+   volume and surface nodes. */
+fluidLimiterPointKernels() := fluidCellKernels([["vertices", "fluid_limiter_vertices"],
+                                                ["nodes", "fluid_limiter_nodes"]], false)$
 fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$
 
 /* Special relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
-   space the volume term and the vertex positivity limiter, then per direction
-   the interface flux, the surface increments and the characteristic slope
-   limiter. Name heads:
+   space the volume term, then per direction the interface flux, the surface
+   increments and the characteristic slope limiter. Name heads:
    sr_[ultra_rel_]euler_<x> and fluid_vars_sr_[ultra_rel_]<x>. */
 srEulerHead(x, ultraRel) := sconcat("sr_", if ultraRel then "ultra_rel_" else "", "euler_", x)$
 srFluidVarsHead(x, ultraRel) := sconcat("fluid_vars_sr_", if ultraRel then "ultra_rel_" else "", x)$
@@ -99,7 +99,6 @@ srEulerKernels(ultraRel) := block([out, c, cs, dir],
   for c : 1 thru 3 do (
     cs : ["ser", c, 1],
     out : endcons(fluidRecord("vol", srEulerHead("vol", ultraRel), 0, cs, ultraRel), out),
-    out : endcons(fluidRecord("positivity", srFluidVarsHead("positivity", ultraRel), 0, cs, ultraRel), out),
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", srEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out),
       out : endcons(fluidRecord("surf", srEulerHead("surf", ultraRel), dir, cs, ultraRel), out),
@@ -110,9 +109,8 @@ srEulerKernels(ultraRel) := block([out, c, cs, dir],
 )$
 
 /* General relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
-   space the volume term (with the geometric source) and the positivity limiter,
-   then per direction the interface flux and the flux of a face of an edge with an
-   exterior state. The surface increments and the characteristic slope limiter are
+   space the volume term (with the geometric source), then per direction the
+   interface flux and the flux of a face of an edge with an exterior state. The surface increments and the characteristic slope limiter are
    those of the special relativistic kernels.
    Name heads: gr_[ultra_rel_]euler_<x> and fluid_vars_gr_[ultra_rel_]<x>. */
 grEulerHead(x, ultraRel) := sconcat("gr_", if ultraRel then "ultra_rel_" else "", "euler_", x)$
@@ -122,7 +120,6 @@ grEulerKernels(ultraRel) := block([out, c, cs, dir],
   for c : 1 thru 3 do (
     cs : ["ser", c, 1],
     out : endcons(fluidRecord("vol", grEulerHead("vol", ultraRel), 0, cs, ultraRel), out),
-    out : endcons(fluidRecord("positivity", grFluidVarsHead("positivity", ultraRel), 0, cs, ultraRel), out),
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", grEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out),
       out : endcons(fluidRecord("edge_flux_surf", grEulerHead("edge_flux_surf", ultraRel), dir, cs, ultraRel), out)

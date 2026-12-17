@@ -20,9 +20,6 @@ grEulerSignatures(ultraRel) := [
   ["vol", ["void", ["const double *dxv", "const struct gkyl_gr_node_geom *geom",
     "const struct gkyl_dg_map_vol *map", "const double *press_fac", "const double *prim", "const double *fluid",
     "double* GKYL_RESTRICT out"]]],
-  ["positivity", ["int", ["double eps", "const struct gkyl_gr_node_geom *geom",
-    "const struct gkyl_gr_face_frame *const *frame_lo", "const struct gkyl_gr_face_frame *const *frame_up",
-    "double* GKYL_RESTRICT fluid"]]],
   ["flux_surf", ["double", [if ultraRel then "const gkyl_gr_ultra_rel_euler_inp *par" else "const gkyl_gr_euler_inp *par",
     "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
     "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
@@ -59,7 +56,6 @@ for ultraRel in [false, true] do block([fhH, prevCdim, k],
     disp(name),
     fh : openw(sconcat("~/max-out/", name, ".c")),
     if (fam = "vol") then calcGrEulerVol(fh, name, cdim, basisFun, isUltraRel)
-    elseif (fam = "positivity") then calcFluidGrPositivity(fh, name, cdim, isUltraRel)
     elseif (fam = "flux_surf") then calcGrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "edge_flux_surf") then calcGrEulerEdgeFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel)
     else error("ms-fluid-gr-euler: unknown kernel family ", fam),
