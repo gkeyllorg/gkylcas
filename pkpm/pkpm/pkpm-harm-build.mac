@@ -1,19 +1,16 @@
 /* pkpm-harm-build.mac ----------------------------------------------------------------
-   Build kernel of the stored first-harmonic operator of a configuration cell (pkpm-harm-ops.mac):
+   Node kernel of the stored first-harmonic operator of a configuration cell (pkpm-harm-ops.mac):
    every coefficient is a product of precomputed p=1 fields (every quotient of the solver is one
    of them), a polynomial of degree D <= 7 per configuration direction, and is stored as its
    projection onto the tensor Legendre modes of degree <= 2 per direction. The projection is
    computed EXACTLY by Gauss-Legendre quadrature with N points per direction, N chosen so that
    2 N - 1 >= D + 2 (the generator computes D of every entry from the pointwise definitions).
-   One pass over the N^cdim nodes, direction 0 innermost, so that the kernel stores partial sums
-   only (its stack is O(distinct coefficients x 3^(cdim-1)), not O(coefficients x N^cdim)):
-     1. the p=1 fields contracted direction by direction, each direction at its loop (sum
-        factorization);
-     2. at every node the pointwise definitions (named intermediates, then every distinct
-        coefficient);
-     3. the projection of every distinct coefficient accumulated direction by direction (direction
-        0 at the node, direction d after the loop of direction d - 1), the last direction in ho,
-        then copied to the entries that share it.
+   The kernel computes one of the N^cdim nodes of the cell: the p=1 fields at the node, the
+   pointwise definitions (named intermediates, then every distinct coefficient) and the values of
+   the distinct coefficients there. The updater (dg_pkpm_harm_vol) projects the node values one
+   direction at a time (sum factorization) with the weights of the tables kernel, and copies each
+   distinct projection to the entries that share it (the tables kernel gives the distinct
+   coefficient of each entry).
    The same nodes are the w-face nodes (pkpmVelFluxNumPts per direction), so the kernel also
    writes the RAW values there of the 62 w-flux coefficients of the w-face kernels (node layout
    of gkyl_pkpm_harm_slots.h, pkpm_ho_wslot): the speeds and the HLL branch see the actual local
@@ -47,9 +44,9 @@ pkpmHarmDegrees(cdim, defs, exprs) := block([zsub, nmsub, e],
   makelist(hipow(expand(subst(nmsub, subst(zsub, e))), zz), e, exprs)
 )$
 
-calcPKPMHarmBuild(fh, funcNm, cdim) := block(
+calcPKPMHarmNode(fh, funcNm, tabNm, cdim) := block(
   [lb, pkC, pkbC, NC, n2, defs, ents, gyr, cf, allc, nop, degs, D, NQ, xw, x1, w1, NN, uniq, uidx,
-   e, k, sOf, P1, Q2, W, c0, wsl, nu, firstOf, srcs, NF, indnt, srcAt, accLocal, acc, nodeIdx, L, dd, f, r, s],
+   e, k, sOf, P1, Q2, W, wsl, nu, srcs, NF, q, dd, nodeIdx, bexpr, nfac, f, j, s],
 
   lb : loadPKPMPhaseBasis(cdim),
   pkC : copylist(lb[1]), pkbC : copylist(lb[2]),
@@ -61,11 +58,11 @@ calcPKPMHarmBuild(fh, funcNm, cdim) := block(
   D : lmax(degs),
   NQ : ceiling((D + 3)/2),
   if NQ # pkpmVelFluxNumPts then
-    error("calcPKPMHarmBuild: the quadrature nodes are not the w-face nodes", NQ, pkpmVelFluxNumPts),
+    error("calcPKPMHarmNode: the quadrature nodes are not the w-face nodes", NQ, pkpmVelFluxNumPts),
   wsl : pkpmHarmWslots(),
   xw : gaussOrdWeight1D(NQ), x1 : float(xw[1]), w1 : float(xw[2]),
   NN : NQ^cdim,
-  /* the distinct coefficients, the one each entry copies, and the first entry of each */
+  /* the distinct coefficients and the one each entry copies */
   uniq : [], uidx : [],
   for e in allc do (
     k : sublist_indices(uniq, lambda([z], z = e)),
@@ -73,15 +70,12 @@ calcPKPMHarmBuild(fh, funcNm, cdim) := block(
     else uidx : endcons(k[1] - 1, uidx)
   ),
   nu : length(uniq),
-  firstOf : makelist(first(sublist_indices(uidx, lambda([z], z = k - 1))) - 1, k, 1, nu),
   sOf : pkpmP1PatternIndex(pkC, pkbC),
   /* the 1D tables: the orthonormal p=1 basis at the nodes, and the projection weights of the
      orthonormal Legendre modes of degree <= 2 (exact for degree <= 2 NQ - 3 per direction) */
   P1 : lambda([s, x], if s = 0 then 1/sqrt(2) else sqrt(3/2)*x),
   Q2 : lambda([s, x], if s = 0 then 1/sqrt(2) else if s = 1 then sqrt(3/2)*x else sqrt(5/2)*(3*x^2 - 1)/2),
   W : makelist(makelist(float(w1[i]*Q2(m, x1[i])), i, 1, NQ), m, 0, 2),
-  c0 : float(P1(0, 0)),
-  indnt : lambda([l], smake(2*l, " ")),
 
   /* the field sources: [symbol, array, offset] (hb_xi: the field symbol xi shadows the argument) */
   srcs : append(
@@ -98,20 +92,11 @@ calcPKPMHarmBuild(fh, funcNm, cdim) := block(
     makelist([concat(gx, c), "grad_xi", (c*3)*NC], c, 0, cdim-1),
     makelist([concat(gl, c), "grad_ln_n", c*NC], c, 0, cdim-1)),
   NF : length(srcs),
-  /* the source of the contraction in direction dd of field f, pattern q over directions 0..dd */
-  srcAt : lambda([dd, f, q],
-    if dd = cdim - 1 then sconcat(srcs[f][2], "[", srcs[f][3] + sOf[q + 1], "]")
-    else sconcat("hb_f", dd + 1, "[", (f - 1)*2^(dd + 1) + q, "]")),
-  /* the projection accumulator of directions 0..dd (dd >= 1; direction 0 is projected per line from
-     the line buffer hb_cl): the last one is local when it takes at most 16 KB, so that ho is written
-     once, entry by entry; otherwise it accumulates in ho itself (compact, expanded at the end) */
-  accLocal : is(nu*n2 <= 2048),
-  acc : lambda([dd], if dd = cdim - 1 then (if accLocal then "hb_acc" else "ho") else sconcat("hb_pr", dd)),
 
   printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%~%"),
   printf(fh, "GKYL_CU_DH void ~a(double qbym, const double *bvar, const double *grad_b, const double *u,
   const double *grad_u, const double *xi, const double *grad_xi, const double *grad_ln_n, const double *theta,
-  const double *dtb, const double *em, double* GKYL_RESTRICT ho, double* GKYL_RESTRICT wn) ~%{ ~%", funcNm),
+  const double *dtb, const double *em, int node, double* GKYL_RESTRICT c, double* GKYL_RESTRICT wn) ~%{ ~%", funcNm),
   printf(fh, "  // qbym:      Charge to mass ratio (the gyration entries qbym B). ~%"),
   printf(fh, "  // bvar:      Magnetic field unit vector [bx, by, bz]. ~%"),
   printf(fh, "  // grad_b:    Weak gradient of b, [d_i bx, d_i by, d_i bz] per direction i. ~%"),
@@ -123,107 +108,66 @@ calcPKPMHarmBuild(fh, funcNm, cdim) := block(
   printf(fh, "  // theta:     T_perp/T. ~%"),
   printf(fh, "  // dtb:       d_t B/|B|. ~%"),
   printf(fh, "  // em:        Electromagnetic field (B for the gyration). ~%"),
-  printf(fh, "  // ho:        Output stored operator (gkyl_pkpm_harm_ops.h): ~a entries of ~a modes, exact ~%", nop, n2),
-  printf(fh, "  //            projections by ~a-point Gauss-Legendre quadrature per direction (coefficient degree <= ~a). ~%", NQ, D),
-  printf(fh, "  // wn:        Output raw w-flux values at the ~a w-face nodes [node][PKPM_HS_W_END] (row-major nodes). ~%", NN),
-  printf(fh, " ~%"),
-  printf(fh, "  // One pass over the nodes, direction 0 innermost: the fields are contracted direction by direction, ~%"),
-  printf(fh, "  // each at its loop (hb_f<d>: directions d..~a contracted); at a node the ~a distinct coefficients are ~%", cdim-1, nu),
-  printf(fh, "  // computed into the buffer of the line of direction 0 (hb_cl[k][i0]), projected in direction 0 after ~%"),
-  printf(fh, "  // the line and accumulated direction by direction (directions 0..d in ~a), ~%",
-    if cdim = 1 then (if accLocal then "hb_acc" else "ho") else sconcat("hb_pr<d>, the last in ", if accLocal then "hb_acc" else "ho")),
-  printf(fh, "  // [~a k + mode] (k the distinct coefficient), then copied to the entries. ~%", n2),
+  printf(fh, "  // node:      Gauss-Legendre node of the cell (~a per direction), ~a (direction 0 fastest). ~%", NQ,
+    simplode(makelist(if dd = 0 then "i0" else sconcat(NQ^dd, " i", dd), dd, 0, cdim - 1), " + ")),
+  printf(fh, "  // c:         Output values at the node of the ~a distinct coefficients of the ~a entries of the ~%", nu, nop),
+  printf(fh, "  //            stored operator (gkyl_pkpm_harm_ops.h; ~a gives the distinct coefficient of each ~%", tabNm),
+  printf(fh, "  //            entry), of degree <= ~a per direction: ~a-point Gauss-Legendre quadrature projects them exactly. ~%", D, NQ),
+  printf(fh, "  // wn:        Output raw w-flux values at the ~a w-face nodes [node][PKPM_HS_W_END] (row-major nodes, ~%", NN),
+  printf(fh, "  //            direction 0 slowest): those of this node. ~%"),
   printf(fh, "  const double hb_ph[~a] = {~{~a~^, ~}}; // Phat_1 = sqrt(3/2) x at the nodes ~%", NQ,
     makelist(float(P1(1, x1[i])), i, 1, NQ)),
-  printf(fh, "  const double hb_wq[3][~a] = {~{{~{~a~^, ~}}~^, ~}}; // w_i Q_m(x_i): node i in mode m ~%", NQ, W),
   printf(fh, "  const double *hb_xi = xi; ~%"),
-  for dd : 1 thru cdim - 1 do printf(fh, "  double hb_f~a[~a]; ~%", dd, NF*2^dd),
-  printf(fh, "  double hb_cl[~a]; ~%", nu*NQ),
-  for dd : 1 thru cdim - 2 do printf(fh, "  double hb_pr~a[~a]; ~%", dd, nu*3^(dd + 1)),
-  if accLocal then printf(fh, "  double hb_acc[~a]; ~%", nu*n2),
-  if cdim > 1 then printf(fh, "  for (int hb_k = 0; hb_k < ~a; ++hb_k) ~a[hb_k] = 0.0; ~%", nu*n2, acc(cdim - 1)),
-
-  /* the loops, from the last direction (outermost) to direction 0 */
-  for dd : cdim - 1 step -1 thru 0 do (
-    L : cdim - dd,
-    printf(fh, "~afor (int hb_i~a = ~a; hb_i~a >= 0; --hb_i~a) { ~%", indnt(L), dd, NQ - 1, dd, dd),
-    if dd >= 1 then (
-      printf(fh, "~a// the fields contracted in direction ~a ~%", indnt(L + 1), dd),
-      for f : 1 thru NF do for r : 0 thru 2^dd - 1 do
-        printf(fh, "~ahb_f~a[~a] = ~a*~a+hb_ph[hb_i~a]*~a; ~%", indnt(L + 1), dd, (f - 1)*2^dd + r,
-          c0, srcAt(dd, f, r), dd, srcAt(dd, f, r + 2^dd)),
-      if dd >= 2 then
-        printf(fh, "~afor (int hb_k = 0; hb_k < ~a; ++hb_k) hb_pr~a[hb_k] = 0.0; ~%", indnt(L + 1), nu*3^dd, dd - 1)
-    )
-  ),
-  /* the node */
-  L : cdim + 1,
+  printf(fh, "  { // a block: the field xi shadows the argument ~%"),
+  for dd : 0 thru cdim - 1 do
+    printf(fh, "  const int hb_i~a = ~a; ~%", dd,
+      if dd = 0 then sconcat("node % ", NQ) else if dd = cdim - 1 then sconcat("node / ", NQ^dd)
+      else sconcat("(node / ", NQ^dd, ") % ", NQ)),
   nodeIdx : "hb_i0",
   for dd : 1 thru cdim - 1 do
     nodeIdx : sconcat(if dd = 1 then nodeIdx else sconcat("(", nodeIdx, ")"), "*", NQ, "+hb_i", dd),
-  printf(fh, "~aconst int hb_n = ~a; ~%", indnt(L), nodeIdx),
-  printf(fh, "~a// the fields at the node ~%", indnt(L)),
-  for f : 1 thru NF do
+  printf(fh, "  const int hb_n = ~a; ~%", nodeIdx),
+  /* the p=1 basis at the node: pattern q (bit dd: the factor Phat_1 in direction dd) is basis
+     function sOf[q + 1] */
+  printf(fh, "  // the p=1 basis at the node ~%"),
+  for q : 0 thru 2^cdim - 1 do (
+    bexpr : [], nfac : 0,
+    for dd : 0 thru cdim - 1 do
+      if mod(floor(q/2^dd), 2) = 1 then bexpr : endcons(sconcat("hb_ph[hb_i", dd, "]"), bexpr)
+      else nfac : nfac + 1,
+    if nfac > 0 then bexpr : cons(string(float(P1(0, 0)^nfac)), bexpr),
+    printf(fh, "  const double hb_b~a = ~a; ~%", sOf[q + 1], simplode(bexpr, "*"))
+  ),
+  printf(fh, "  // the fields at the node ~%"),
+  for f : 1 thru NF do block([sm],
+    sm : simplode(makelist(sconcat("hb_b", j, "*", srcs[f][2], "[", srcs[f][3] + j, "]"), j, 0, NC - 1), "+"),
     if member(srcs[f][1], [qB0, qB1, qB2]) then
-      printf(fh, "~aconst double ~a = qbym*(~a*~a+hb_ph[hb_i0]*~a); ~%", indnt(L), srcs[f][1], c0,
-        srcAt(0, f, 0), srcAt(0, f, 1))
+      printf(fh, "  const double ~a = qbym*(~a); ~%", srcs[f][1], sm)
     else
-      printf(fh, "~aconst double ~a = ~a*~a+hb_ph[hb_i0]*~a; ~%", indnt(L), srcs[f][1], c0,
-        srcAt(0, f, 0), srcAt(0, f, 1)),
-  printf(fh, "~a// the pointwise definitions and the distinct coefficients ~%", indnt(L)),
-  for e in defs do printf(fh, "~aconst double ~a = ~a; ~%", indnt(L), e[1], pkpmPowToC(float(expand(e[2])))),
-  for k : 1 thru nu do printf(fh, "~aconst double hb_c~a = ~a; ~%", indnt(L), k - 1, pkpmPowToC(float(expand(uniq[k])))),
-  printf(fh, "~a// the raw w-flux values ~%", indnt(L)),
-  for s : 1 thru 62 do printf(fh, "~awn[hb_n*62 + ~a] = hb_c~a; ~%", indnt(L), s - 1, uidx[wsl[s] + 1]),
-  printf(fh, "~a// the line buffer ~%", indnt(L)),
-  for k : 1 thru nu do printf(fh, "~ahb_cl[~a+hb_i0] = hb_c~a; ~%", indnt(L), NQ*(k - 1), k - 1),
-  /* close the loops; after the loop of direction dd - 1, the projections in direction dd */
-  for dd : 0 thru cdim - 1 do (
-    L : cdim - dd,
-    printf(fh, "~a} ~%", indnt(L)),
-    if dd = 0 then (
-      /* direction 0 from the line buffer, accumulated in direction 1 (or the result in 1x) */
-      printf(fh, "~a// the projections in direction 0~a ~%", indnt(L), if cdim > 1 then ", accumulated in direction 1" else ""),
-      printf(fh, "~afor (int hb_k = 0; hb_k < ~a; ++hb_k) { ~%", indnt(L), nu),
-      printf(fh, "~afor (int hb_m = 0; hb_m < 3; ++hb_m) { ~%", indnt(L + 1)),
-      printf(fh, "~aconst double hb_v = ~a; ~%", indnt(L + 2),
-        simplode(makelist(sconcat("hb_wq[hb_m][", i, "]*hb_cl[", NQ, "*hb_k+", i, "]"), i, NQ - 1, 0, -1), "+")),
-      if cdim = 1 then
-        printf(fh, "~a~a[3*hb_k+hb_m] = hb_v; ~%", indnt(L + 2), acc(0))
-      else
-        for s : 0 thru 2 do
-          printf(fh, "~a~a[9*hb_k+~a+hb_m] += hb_wq[~a][hb_i1]*hb_v; ~%", indnt(L + 2), acc(1), 3*s, s),
-      printf(fh, "~a} ~%", indnt(L + 1)),
-      printf(fh, "~a} ~%", indnt(L))
-    )
-    else if dd + 1 <= cdim - 1 then block([M],
-      M : 3^(dd + 1),
-      printf(fh, "~a// the projections in direction ~a ~%", indnt(L), dd + 1),
-      printf(fh, "~afor (int hb_k = 0; hb_k < ~a; ++hb_k) { ~%", indnt(L), nu),
-      printf(fh, "~afor (int hb_m = 0; hb_m < ~a; ++hb_m) { ~%", indnt(L + 1), M),
-      printf(fh, "~aconst double hb_v = hb_pr~a[~a*hb_k+hb_m]; ~%", indnt(L + 2), dd, M),
-      for s : 0 thru 2 do
-        printf(fh, "~a~a[~a*hb_k+~a+hb_m] += hb_wq[~a][hb_i~a]*hb_v; ~%", indnt(L + 2), acc(dd + 1), 3*M, s*M, s, dd + 1),
-      printf(fh, "~a} ~%", indnt(L + 1)),
-      printf(fh, "~a} ~%", indnt(L))
-    )
+      printf(fh, "  const double ~a = ~a; ~%", srcs[f][1], sm)
   ),
-  /* the entries */
-  if accLocal then (
-    printf(fh, " ~%  // the entries ~%"),
-    for e : 1 thru nop do
-      printf(fh, "  for (int hb_k = 0; hb_k < ~a; ++hb_k) ho[~a + hb_k] = hb_acc[~a + hb_k]; ~%", n2, (e - 1)*n2, uidx[e]*n2)
-  )
-  else (
-    printf(fh, " ~%  // the distinct projections to their first entries (from the last: a first entry never precedes ~%"),
-    printf(fh, "  // its distinct index), then the entries sharing them ~%"),
-    for k : nu step -1 thru 1 do
-      if firstOf[k] # k - 1 then
-        printf(fh, "  for (int hb_k = 0; hb_k < ~a; ++hb_k) ho[~a + hb_k] = ho[~a + hb_k]; ~%", n2, firstOf[k]*n2, (k - 1)*n2),
-    for e : 1 thru nop do
-      if firstOf[uidx[e] + 1] # e - 1 then
-        printf(fh, "  for (int hb_k = 0; hb_k < ~a; ++hb_k) ho[~a + hb_k] = ho[~a + hb_k]; ~%", n2, (e - 1)*n2, firstOf[uidx[e] + 1]*n2)
-  ),
+  printf(fh, "  // the pointwise definitions and the distinct coefficients ~%"),
+  for e in defs do printf(fh, "  const double ~a = ~a; ~%", e[1], pkpmPowToC(float(expand(e[2])))),
+  for k : 1 thru nu do printf(fh, "  const double hb_c~a = ~a; ~%", k - 1, pkpmPowToC(float(expand(uniq[k])))),
+  printf(fh, "  // the raw w-flux values ~%"),
+  for s : 1 thru 62 do printf(fh, "  wn[hb_n*62 + ~a] = hb_c~a; ~%", s - 1, uidx[wsl[s] + 1]),
+  printf(fh, "  // the distinct coefficients ~%"),
+  for k : 1 thru nu do printf(fh, "  c[~a] = hb_c~a; ~%", k - 1, k - 1),
+  printf(fh, "  } ~%"),
+  printf(fh, "} ~%~%"),
+
+  /* the tables of the projection (host) */
+  printf(fh, "int ~a(int *uidx, double *wq) ~%{ ~%", tabNm),
+  printf(fh, "  // uidx: Output distinct coefficient (the index into the c of ~a) of each of the ~a ~%", funcNm, nop),
+  printf(fh, "  //       entries of the stored operator. ~%"),
+  printf(fh, "  // wq:   Output projection weights w_i Q_m(x_i) [m][i] of the ~a nodes per direction on the orthonormal ~%", NQ),
+  printf(fh, "  //       Legendre polynomials Q_m of degree m <= 2. ~%"),
+  printf(fh, "  // Returns the number of distinct coefficients. ~%"),
+  printf(fh, "  static const int hb_uidx[~a] = {~{~a~^, ~}}; ~%", nop, uidx),
+  printf(fh, "  static const double hb_wq[~a] = {~{~a~^, ~}}; ~%", 3*NQ, flatten(W)),
+  printf(fh, "  for (int hb_e = 0; hb_e < ~a; ++hb_e) uidx[hb_e] = hb_uidx[hb_e]; ~%", nop),
+  printf(fh, "  for (int hb_k = 0; hb_k < ~a; ++hb_k) wq[hb_k] = hb_wq[hb_k]; ~%", 3*NQ),
+  printf(fh, "  return ~a; ~%", nu),
   printf(fh, "} ~%"),
   [D, NQ, nu, nop]
 )$
