@@ -209,9 +209,9 @@ confForceEBTerms(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
   /* 3c. Compute the configuration space force objects at nodes */
   printf(fh, "  for (int i=0; i<~a; ++i) {~%", numNodes),
   /* The electric field correction terms: E_c = e^k_c E_k */
-  printf(fh, "    E_conf_for_force_n[i + 0*~a] = vierb_xx_con_nodal[i]*Ex_n[i] + vierb_yx_con_nodal[i]*Ey_n[i]  + vierb_zx_con_nodal[i]*Ez_n[i];~%", numNodes),
-  printf(fh, "    E_conf_for_force_n[i + 1*~a] = vierb_xy_con_nodal[i]*Ex_n[i] + vierb_yy_con_nodal[i]*Ey_n[i]  + vierb_zy_con_nodal[i]*Ez_n[i];~%", numNodes),
-  printf(fh, "    E_conf_for_force_n[i + 2*~a] = vierb_xz_con_nodal[i]*Ex_n[i] + vierb_yz_con_nodal[i]*Ey_n[i]  + vierb_zz_con_nodal[i]*Ez_n[i];~%", numNodes),
+  printf(fh, "    E_conf_for_force_n[i + 0*~a] = vierb_xx_con_nodal[i]*Ex_n[i] + vierb_xy_con_nodal[i]*Ey_n[i]  + vierb_xz_con_nodal[i]*Ez_n[i];~%", numNodes),
+  printf(fh, "    E_conf_for_force_n[i + 1*~a] = vierb_yx_con_nodal[i]*Ex_n[i] + vierb_yy_con_nodal[i]*Ey_n[i]  + vierb_yz_con_nodal[i]*Ez_n[i];~%", numNodes),
+  printf(fh, "    E_conf_for_force_n[i + 2*~a] = vierb_zx_con_nodal[i]*Ex_n[i] + vierb_zy_con_nodal[i]*Ey_n[i]  + vierb_zz_con_nodal[i]*Ez_n[i];~%", numNodes),
   /* The magnetic field correction terms: B_{b} = B^i e_i^b */
   printf(fh, "    B_conf_for_force_n[i + 0*~a] = vierb_xx_cov_nodal[i]*Bx_n[i] + vierb_yx_cov_nodal[i]*By_n[i] + vierb_zx_cov_nodal[i]*Bz_n[i];~%", numNodes),
   printf(fh, "    B_conf_for_force_n[i + 1*~a] = vierb_xy_cov_nodal[i]*Bx_n[i] + vierb_yy_cov_nodal[i]*By_n[i] + vierb_zy_cov_nodal[i]*Bz_n[i];~%", numNodes),

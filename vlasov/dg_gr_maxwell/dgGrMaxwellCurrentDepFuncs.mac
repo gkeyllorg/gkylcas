@@ -124,9 +124,9 @@ calcDgGrMaxwellCurrentDep(fh, funcNm, cdim, vdim, basisFun, polyOrder) := block(
   /* 3b. Compute the current RHS */
   /* (J_c rho_c) beta^i - (Jc J^a) e^i_a \alpha */
   printf(fh, "  for (int i=0; i<~a; ++i) {~%", numNodes),
-  printf(fh, "    Current_n[i + 0*~a] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_x[i] - lapse_nodal[i] * ( vierb_xx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_xy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_xz_con_nodal[i] * Jc_Jz_flat_n[i] )); ~%", numNodes),
-  printf(fh, "    Current_n[i + 1*~a] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_y[i] - lapse_nodal[i] * ( vierb_yx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_yz_con_nodal[i] * Jc_Jz_flat_n[i] )); ~%", numNodes),
-  printf(fh, "    Current_n[i + 2*~a] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_z[i] - lapse_nodal[i] * ( vierb_zx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_zy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zz_con_nodal[i] * Jc_Jz_flat_n[i] )); ~%", numNodes), 
+  printf(fh, "    Current_n[i + 0*~a] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_x[i] - lapse_nodal[i] * ( vierb_xx_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yx_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zx_con_nodal[i] * Jc_Jz_flat_n[i] )); ~%", numNodes),
+  printf(fh, "    Current_n[i + 1*~a] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_y[i] - lapse_nodal[i] * ( vierb_xy_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yy_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zy_con_nodal[i] * Jc_Jz_flat_n[i] )); ~%", numNodes),
+  printf(fh, "    Current_n[i + 2*~a] = q_over_eps0 * (Jc_rho_n[i] * shift_nodal_z[i] - lapse_nodal[i] * ( vierb_xz_con_nodal[i] * Jc_Jx_flat_n[i] + vierb_yz_con_nodal[i] * Jc_Jy_flat_n[i] + vierb_zz_con_nodal[i] * Jc_Jz_flat_n[i] )); ~%", numNodes), 
   printf(fh, "  }~%"),
   printf(fh, "  ~%"), 
 
