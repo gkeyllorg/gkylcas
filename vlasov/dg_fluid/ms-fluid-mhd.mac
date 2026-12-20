@@ -1,0 +1,70 @@
+load("vlasov/dg_fluid/fluid-mhd.mac")$
+load("vlasov/dg_fluid/fluid-mhd-limiter.mac")$
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
+load(stringproc)$
+/* This script generates the kernels of the DG ideal MHD equations, p = 1 (see fluid-mhd.mac), for
+   Newtonian and special relativistic MHD, and their shared header gkyl_mhd_kernels.h, which
+   declares the kernels of the lists mhdKernels("mhd") and mhdKernels("sr_mhd")
+   (dg-fluid-kernel-lists.mac) that the loop generates, in the order of the lists. The characteristic
+   slope limiter is that of fluid-mhd-limiter.mac. The physics (equation of state, primitive
+   recovery, Riemann solvers, eigensystems, rotations) is that of the frame headers
+   moments/zero/gkyl_mhd_frame.h and moments/zero/gkyl_sr_mhd_frame.h, which the headers include. */
+
+deco : "GKYL_CU_DH "$
+
+/* Return type and arguments of each kernel family. The interface flux returns the CFL rate of its
+   face. */
+mhdSignatures(kind) := [
+  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    sconcat("const ", mhdParType(kind), " *par"), "const double *fluid", "double* GKYL_RESTRICT out"]]],
+  ["flux_surf", ["double", [sconcat("const ", mhdParType(kind), " *par"),
+    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
+    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+    "double* GKYL_RESTRICT flux"]]],
+  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
+  ["limiter", ["void", ["double limiter_fac", sconcat("const ", mhdParType(kind), " *par"),
+    "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
+]$
+
+block([fhH, prevCdim],
+  fhH : openw(sconcat("~/max-out/", mhdHeader)),
+  printf(fhH, "#pragma once ~%"),
+  printf(fhH, "#include <math.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
+  printf(fhH, "#include <gkyl_mhd_frame.h> ~%"),
+  printf(fhH, "#include <gkyl_sr_mhd_frame.h> ~%"),
+  printf(fhH, "#include <gkyl_util.h> ~%"),
+  printf(fhH, "EXTERN_C_BEG ~%"),
+  printf(fhH, "// Parameters of the fluxes and of the limiter of Newtonian (mhd_*) and special relativistic ~%"),
+  printf(fhH, "// (sr_mhd_*) MHD: the Riemann solver (enum gkyl_wv_mhd_rp or enum gkyl_wv_sr_mhd_rp), the ~%"),
+  printf(fhH, "// divergence scheme (GLM or none), the adiabatic index (Newtonian) or the equation of state ~%"),
+  printf(fhH, "// (SR), and the speed c_h of the GLM correction. ~%"),
+  printf(fhH, "typedef struct { int rp_type; enum gkyl_wv_mhd_div_constraint divb; double gas_gamma; struct sr_euler_eos eos; double ch; } gkyl_mhd_inp; ~%"),
+  printf(fhH, "~%"),
+  prevCdim : 0,
+  for kind in ["mhd", "sr_mhd"] do block([sigs, k],
+    /* One kernel file and one declaration per record; a blank line closes the block of each
+       configuration space. */
+    sigs : mhdSignatures(kind),
+    for k in mhdKernels(kind) do block([fam, name, dir, cdim, basisFun, polyOrder, kd, fh, sig],
+      [fam, name, dir, cdim, basisFun, polyOrder, kd] : k,
+      if (prevCdim # 0 and cdim # prevCdim) then printf(fhH, "~%"),
+      prevCdim : cdim,
+      disp(name),
+      fh : openw(sconcat("~/max-out/", name, ".c")),
+      if (fam = "vol") then calcMhdVol(fh, name, cdim, basisFun, kind)
+      elseif (fam = "flux_surf") then calcMhdFluxSurf(dir, fh, name, cdim, basisFun, kind)
+      elseif (fam = "surf") then calcMhdSurf(dir, fh, name, cdim, basisFun, kind)
+      elseif (fam = "limiter") then calcMhdLimiter(dir, fh, name, cdim, basisFun, kind)
+      else error("ms-fluid-mhd: unknown kernel family ", fam),
+      close(fh),
+      sig : assoc(fam, sigs),
+      printf(fhH, "~a~a ~a(~{~a~^, ~}); ~%", deco, sig[1], name, sig[2])
+    )
+  ),
+  printf(fhH, "~%"),
+  printf(fhH, "EXTERN_C_END ~%"),
+  close(fhH)
+)$

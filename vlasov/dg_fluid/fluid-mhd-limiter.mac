@@ -1,0 +1,65 @@
+/* Characteristic slope limiter of the DG ideal MHD equations (char-limiter.mac), Newtonian
+   (kind = "mhd") and special relativistic (kind = "sr_mhd"), on the 9 characteristic waves at the
+   cell average in the local frame of the face normal: the 7 waves of MHD with B_n fixed between the
+   two waves of the normal field, which with GLM are the waves (dB_n, dpsi) = (1, -1) and (1, 1) of
+   the linear (B_n, psi) problem (speeds -c_h and c_h). The decomposition is that of the frame
+   headers: gkyl_mhd_frame_char_amp / gkyl_mhd_frame_char_recomp at the eigensystem of the state
+   (gkyl_mhd_frame_eig_state: the renormalized eigenvectors of Roe & Balsara 1996 in the form of
+   Cargo & Gallice 1997, regular at the degeneracies), and gkyl_sr_mhd_frame_char_amp /
+   gkyl_sr_mhd_frame_char_recomp at the eigensystem of the primitive variables of the cell average
+   (gkyl_sr_mhd_frame_eig_init: the renormalized eigenvectors of Anton et al. 2010).
+
+   The coefficient of the first basis function is 2^(cdim/2) times the cell average. The
+   differences of the averages stay in these units (limiter_fac relates them to the slopes), but
+   the eigensystem is not homogeneous of degree 1 in the state (|B|^2 and psi^2 enter the pressure)
+   and is evaluated at the cell average itself. */
+load("vlasov/dg_fluid/char-limiter.mac")$
+load("vlasov/dg_fluid/fluid-mhd.mac")$
+
+mhdLimiterSystem(kind, cdim) := block([pre, frm, flds, avgLines],
+  pre : mhdPrefix(kind),
+  frm : mhdFramePrefix(kind),
+  flds : mhdFlds(kind),
+  /* 2^(-cdim/2), the cell average over the coefficient of the first basis function. */
+  avgLines : [
+    "// Cell average of the center cell (q_c_local holds 2^(cdim/2) times it).",
+    "double q_c_avg[9]; ",
+    sconcat("for (int i = 0; i < 9; ++i) q_c_avg[i] = ",
+      ["0.7071067811865476", "0.5", "0.3535533905932738"][cdim], "*q_c_local[i]; ")],
+  [
+    "include" = [mhdHeader],
+    "arr" = "fluid",
+    "doc" = sconcat("fluid_l/c/r: ", mhdStateStr(kind),
+      ", Fluid input state vector in left/center/right cells."),
+    "flds" = flds,
+    "eqnDecl" = sconcat("const ", mhdParType(kind), " *par"),
+    "eqnDoc" = "par:                    Equation of state and divergence scheme.",
+    "rotCall" = buildq([rotFn : sconcat(mhdRotPrefix(kind), "_rot_to_local")],
+      lambda([vin, vout], sconcat(rotFn, "(tau1, tau2, norm, ", vin, ", ", vout, "); "))),
+    "vecs" = [1, 5],
+    "numAmp" = 9,
+    "setup" = if kind = "mhd" then buildq([avgLines], lambda([], append(avgLines, [
+      "// Eigensystem of the flux Jacobian at the cell average (B_n fixed), with the two waves of",
+      "// the normal field of the divergence scheme.",
+      "struct gkyl_mhd_frame_eig eig; ",
+      "gkyl_mhd_frame_eig_state(par->gas_gamma, q_c_avg, &eig); "])))
+    else buildq([avgLines], lambda([], append(avgLines, [
+      "// Eigensystem of the flux Jacobian at the primitive variables of the cell average (B_n",
+      "// fixed), with the two waves of the normal field of the divergence scheme.",
+      "struct gkyl_sr_mhd_prim pc; ",
+      "gkyl_sr_mhd_frame_prim(&par->eos, q_c_avg, &pc); ",
+      "struct gkyl_sr_mhd_frame_eig eig; ",
+      "gkyl_sr_mhd_frame_eig_init(&par->eos, &pc, &q_c_avg[5], &eig); "]))),
+    "amp" = buildq([frm], lambda([tg, vc], [
+      sconcat("double ", tg, "[9]; "),
+      sconcat(frm, "_char_amp(par->divb, &eig, ", vc, ", ", tg, "); ")])),
+    "recompLines" = buildq([frm], lambda([am, out], [
+      sconcat("double ", out, "[9]; "),
+      sconcat(frm, "_char_recomp(par->divb, &eig, ", am, ", ", out, "); ")]))
+  ]
+)$
+
+/* Limiter in direction dir: fluid_vars_<kind>_limiter<x,y,z>_<c>x_<basis>_p1(limiter_fac, par,
+   geom, fluid_l, fluid_c, fluid_r). */
+calcMhdLimiter(dir, fh, funcNm, cdim, basisFun, kind) :=
+  calcCharLimiter(fh, funcNm, dir, cdim, basisFun, 1, mhdLimiterSystem(kind, cdim))$

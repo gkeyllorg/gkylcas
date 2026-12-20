@@ -10,6 +10,7 @@
      fluidIntegratedKernels()       -> ms-fluid-vars-int.mac
      srEulerKernels(ultraRel)       -> ms-fluid-sr-euler.mac (both)
      grEulerKernels(ultraRel)       -> ms-fluid-gr-euler.mac (both)
+     mhdKernels(kind)               -> ms-fluid-mhd.mac (kind = "mhd", "sr_mhd")
    ms-fluid-iso-euler.mac generates the isothermal kernels; the integrated
    variables do not read the energy and serve both systems. The flow velocity
    and the pressure are computed at the interior Gauss-Legendre nodes by
@@ -123,6 +124,25 @@ grEulerKernels(ultraRel) := block([out, c, cs, dir],
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", grEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out),
       out : endcons(fluidRecord("edge_flux_surf", grEulerHead("edge_flux_surf", ultraRel), dir, cs, ultraRel), out)
+    )
+  ),
+  out
+)$
+
+/* Ideal MHD (fluid-mhd.mac): <kind>_vol, <kind>_flux_surf and fluid_vars_<kind>_limiter, kind =
+   "mhd" (Newtonian) or "sr_mhd" (special relativistic), and mhd_surf, the surface increments of
+   both; the last entry of a record is the kind. */
+mhdKernels(kind) := block([out, c, cs, dir],
+  out : [],
+  for c : 1 thru 3 do (
+    cs : ["ser", c, 1],
+    out : endcons(fluidRecord("vol", sconcat(kind, "_vol"), 0, cs, kind), out),
+    for dir : 1 thru c do (
+      out : endcons(fluidRecord("flux_surf", sconcat(kind, "_flux_surf"), dir, cs, kind), out),
+      /* The surface increments depend only on the layout of the state: mhd_surf serves both. */
+      if kind = "mhd" then
+        out : endcons(fluidRecord("surf", sconcat(kind, "_surf"), dir, cs, kind), out),
+      out : endcons(fluidRecord("limiter", sconcat("fluid_vars_", kind, "_limiter"), dir, cs, kind), out)
     )
   ),
   out
