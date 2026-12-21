@@ -19,7 +19,11 @@
 
    The GLM correction enters through the fluxes only (B_n: c_h psi, psi: c_h B_n, and in Newtonian
    MHD the energy flux c_h psi B_n); its damping is a source of the app. The eight-wave scheme has
-   no flux form and is not a DG option. */
+   no flux form and is not a DG option.
+
+   The Newtonian state is in SI units with the permeability mu_0 of par, and the frame header works
+   with mu_0 = 1: the field and psi of the node values enter it over sqrt(mu_0) (par->rsqrt_mu0) and
+   the field and psi components of its fluxes leave times sqrt(mu_0) (par->sqrt_mu0). */
 
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$
@@ -48,6 +52,9 @@ mhdFramePrefix(kind) := sconcat("gkyl_", kind, "_frame")$
    (momentum at 1, field at 5), rotated by gkyl_mhd_frame_rot_to_local / _to_global. */
 mhdRotPrefix(kind) := "gkyl_mhd_frame"$
 mhdParType(kind) := "gkyl_mhd_inp"$
+/* Factor of the field and psi components of a flux of the frame header (Newtonian MHD: back to SI
+   units). */
+mhdFieldFac(kind) := if kind = "mhd" then "par->sqrt_mu0*" else ""$
 
 /* Volume term: <kind>_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, par, fluid, out). */
 calcMhdVol(fh, funcNm, cdim, basisFun, kind) := block(
@@ -84,6 +91,10 @@ calcMhdVol(fh, funcNm, cdim, basisFun, kind) := block(
   printf(fh, "  double qn[~a]; ~%", nf*NN),
   for m : 1 thru nf do
     printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
+  if kind = "mhd" then (
+    printf(fh, "  // The field and psi in the units of the frame header (over sqrt(mu_0)). ~%"),
+    printf(fh, "  for (int i = ~a; i < ~a; ++i) qn[i] *= par->rsqrt_mu0; ~%", 5*NN, 9*NN)
+  ),
   printf(fh, "~%"),
 
   /* Flux of each direction at the nodes, flux<d>[m*NN + q]. */
@@ -121,8 +132,8 @@ calcMhdVol(fh, funcNm, cdim, basisFun, kind) := block(
       printf(fh, "    flux~a[~a + q] = f~a[~a]; ~%", cx, (1+cyc[i])*NN, cx, i),
     printf(fh, "    flux~a[~a + q] = f~a[4]; ~%", cx, 4*NN, cx),
     for i : 1 thru 3 do
-      printf(fh, "    flux~a[~a + q] = f~a[~a]; ~%", cx, (5+cyc[i])*NN, cx, 4+i),
-    printf(fh, "    flux~a[~a + q] = f~a[8]; ~%", cx, 8*NN, cx)
+      printf(fh, "    flux~a[~a + q] = ~af~a[~a]; ~%", cx, (5+cyc[i])*NN, mhdFieldFac(kind), cx, 4+i),
+    printf(fh, "    flux~a[~a + q] = ~af~a[8]; ~%", cx, 8*NN, mhdFieldFac(kind), cx)
   ),
   printf(fh, "  } ~%"),
   printf(fh, "~%"),
@@ -233,6 +244,10 @@ calcMhdFluxSurf(dir, fh, funcNm, cdim, basisFun, kind) := block(
     ),
     printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_l[~a], q_l_local[~a]); ~%", mhdRotPrefix(kind), dir-1, dir-1, dir-1, i-1, i-1),
     printf(fh, "  ~a_rot_to_local(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], q_r[~a], q_r_local[~a]); ~%", mhdRotPrefix(kind), dir-1, dir-1, dir-1, i-1, i-1),
+    if kind = "mhd" then (
+      printf(fh, "  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_l_local[~a], q_l_local[~a]); ~%", i-1, i-1),
+      printf(fh, "  gkyl_mhd_frame_scale_field(par->rsqrt_mu0, q_r_local[~a], q_r_local[~a]); ~%", i-1, i-1)
+    ),
     printf(fh, "~%"),
     flush_output(fh)
   ),
@@ -248,8 +263,11 @@ calcMhdFluxSurf(dir, fh, funcNm, cdim, basisFun, kind) := block(
   ),
   printf(fh, "~%"),
 
-  /* Stage 3: rotated back to the global frame. */
+  /* Stage 3: rotated back to the global frame (Newtonian MHD: the field and psi components back
+     in SI units). */
   for i : 1 thru numNodes do (
+    if kind = "mhd" then
+      printf(fh, "  gkyl_mhd_frame_scale_field(par->sqrt_mu0, fhat_local[~a], fhat_local[~a]); ~%", i-1, i-1),
     printf(fh, "  ~a_rot_to_global(geom->tau1[~a], geom->tau2[~a], geom->norm[~a], fhat_local[~a], fhat[~a]); ~%", mhdRotPrefix(kind), dir-1, dir-1, dir-1, i-1, i-1),
     for k : 1 thru nf do (
       if cdim = 1 then
