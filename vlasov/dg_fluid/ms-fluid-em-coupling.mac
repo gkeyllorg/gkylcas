@@ -15,12 +15,9 @@ fh : openw("~/max-out/gkyl_fluid_em_coupling_kernels.h")$
 printf(fh, "#pragma once ~%")$
 printf(fh, "#include <math.h> ~%")$
 printf(fh, "#include <stdbool.h> ~%")$
+printf(fh, "#include <gkyl_fluid_em_coupling_node.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%~%")$
-writeFluidEMCouplingLayerCoeffs(fh)$
-writeFluidEMCouplingNodeSolve(fh)$
-writeFluidEMCouplingFricCoeffs(fh)$
-writeFluidEMCouplingFricNodeSolve(fh)$
 for cdim : 1 thru 3 do (
   writeFluidEMCouplingHelpers(fh, cdim),
   printf(fh, "~a; ~%~%", fluidEMCouplingSignature(cdim)),
@@ -50,14 +47,12 @@ for cdim : 1 thru 3 do (
 
 fh : openw("~/max-out/gkyl_fluid_em_coupling_sr_kernels.h")$
 printf(fh, "#pragma once ~%")$
-printf(fh, "#include <float.h> ~%")$
 printf(fh, "#include <math.h> ~%")$
 printf(fh, "#include <stdbool.h> ~%")$
 printf(fh, "#include <gkyl_fluid_em_coupling_kernels.h> ~%")$
-printf(fh, "#include <gkyl_wv_sr_euler_priv.h> ~%")$
+printf(fh, "#include <gkyl_fluid_em_coupling_sr_node.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%~%")$
-writeFluidEMCouplingSrNodeSolve(fh)$
 for cdim : 1 thru 3 do printf(fh, "~a; ~%~%", fluidEMCouplingSrSignature(cdim))$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$

@@ -38,7 +38,11 @@
        amplitudes am.
    Optional keys:
      "recompLines": lambda([am, out]): C lines that declare the array out[numEq] of the local
-       components of the eigenvectors times the amplitudes am (default the components of "recomp").
+       components of the eigenvectors times the amplitudes am (default the components of "recomp");
+     "rotBackLines": lambda([v, out]): C lines that declare the array out[numEq] of the global
+       components of the local vector v, for a state with components other than scalars and
+       3-vectors (a tensor); the components of "vecs" are then not used (default the components
+       of each 3-vector of "vecs" rebuilt from "back").
    Optional keys, for a frame other than the triple of the face in flat space:
      "geomDecl": the declaration of the geometry argument (default the struct gkyl_wave_cell_geom
        geom of the cell);
@@ -53,8 +57,8 @@ charLimHiFac : 2.0$
 
 calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
   [varsC, bC, NC, flds, numEq, arr, vecs, numAmp, setupLines, ampLines, recomp, eqnDecl,
-   eqnDoc, rotCall, recompLines, geomDecl, geomDoc, frameLines, back, hiIdx, pureIdx, mixIdx,
-   rotBack, line, s, k, m],
+   eqnDoc, rotCall, recompLines, rotBackLines, geomDecl, geomDoc, frameLines, back, hiIdx,
+   pureIdx, mixIdx, rotBack, subBack, line, s, k, m],
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis(basisFun, cdim, polyOrder),
@@ -81,6 +85,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
     sconcat("const double *tau1 = geom->tau1[", d-1, "]; "),
     sconcat("const double *tau2 = geom->tau2[", d-1, "]; ")])),
   back : assoc("back", sys, ["norm", "tau1", "tau2"]),
+  rotBackLines : assoc("rotBackLines", sys, false),
 
   /* Higher coefficients: those beyond the constant and the linear ones; pure: functions of the
      coordinate of dir alone; mixed and transverse: the others. */
@@ -97,6 +102,15 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
       s0 : st[1], jc : kc - s0,
       sconcat(v, "[", s0, "]*", back[1], "[", jc, "] + ", v, "[", s0 + 1, "]*", back[2], "[", jc,
         "] + ", v, "[", s0 + 2, "]*", back[3], "[", jc, "]")
+    ))),
+  /* The coefficient cf of every component of the cell loses the global components of the local
+     vector named v. */
+  subBack : lambda([v, cf], block([kk, ln],
+    if rotBackLines = false then (
+      for kk : 1 thru numEq do printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[kk], cf, rotBack(v, kk-1))
+    ) else (
+      for ln in rotBackLines(v, sconcat(v, "_global")) do printf(fh, "  ~a~%", ln),
+      for kk : 1 thru numEq do printf(fh, "  ~a_c[~a] -= ~a_global[~a]; ~%", flds[kk], cf, v, kk-1)
     ))),
 
   printf(fh, "#include <float.h> ~%"),
@@ -164,8 +178,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
 
   printf(fh, "  // The cell loses the eigenvectors times the removed amplitudes. ~%"),
   for line in recompLines("da", "dslope") do printf(fh, "  ~a~%", line),
-  for k : 1 thru numEq do
-    printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[k], dir, rotBack("dslope", k-1)),
+  subBack("dslope", dir),
 
   if length(hiIdx) > 0 then (
     printf(fh, "~%"),
@@ -200,8 +213,7 @@ calcCharLimiter(fh, funcNm, dir, cdim, basisFun, polyOrder, sys) := block(
       else
         printf(fh, "  for (int i = 0; i < ~a; ++i) dbeta~a[i] = frac[i]*beta~a[i]; ~%", numAmp, m, m),
       for line in recompLines(sconcat("dbeta", m), sconcat("dhi", m)) do printf(fh, "  ~a~%", line),
-      for k : 1 thru numEq do
-        printf(fh, "  ~a_c[~a] -= ~a; ~%", flds[k], m, rotBack(sconcat("dhi", m), k-1))
+      subBack(sconcat("dhi", m), m)
     )
   ),
   printf(fh, "} ~%")

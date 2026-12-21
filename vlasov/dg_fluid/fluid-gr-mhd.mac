@@ -1,0 +1,332 @@
+/* Kernels of the DG general relativistic ideal MHD equations on a fixed spacetime, p = 1, for the
+   state J [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi] (moments/zero/gkyl_wv_gr_mhd.h), with J the
+   Jacobian of the map of the grid times sqrt(gamma), S_i the momentum with the index down and B^i
+   the field with the index up in the basis of the chart, and psi the potential of the GLM
+   correction:
+
+     d_t(J Q) + d_a(J e^a_i (alpha F^i(Q) - beta^i Q)) = J S(Q),
+
+   with e^a the dual vectors of the map and F^i the flux of the frame of the Eulerian observer (the
+   induction flux without the term beta^i B^j, whose part beta^i div B is dropped and whose part
+   -B^j d_j beta^i is a source, as in the finite-volume solver). The geometry is that of the records
+   of the grid (gkyl_dg_metric_records with 2 Gauss-Legendre nodes per direction, made with
+   with_fluid_terms), as for the general relativistic Euler kernels (fluid-gr-euler.mac).
+
+   - gr_mhd_vol: the volume term, by the quadrature of the volume nodes. At a node the state is the
+     node value of the expansion (gkyl_dg_conf_nodal) times rjac, the reciprocal of the projection
+     of J at the node; gr_mhd_node_terms (moments/zero/gkyl_gr_mhd_source_priv.h) recovers its
+     primitive variables once in the orthonormal frame of the node and returns the flux along each
+     direction a of the grid, J e^a_i (alpha F^i - beta^i q), and the geometric source, whose
+     momentum gains the pressure factor of the records times J p_tot, p_tot = p + b^2/2. It returns no
+     CFL rate: the rate is that of the faces.
+   - gr_mhd_flux_surf: the numerical flux of one interface as an expansion on the surface basis. At
+     each surface node each cell divides its trace of the state by its own trace of the projection
+     of J, the two states go to the frame of the node (the momentum along its legs, the field along
+     their reciprocals) and to the Riemann solver of SR MHD with the lenr and the shift of the frame
+     (gr_mhd_node_face_flux), and the flux returns to the basis of the chart. It returns the CFL
+     rate of the interface, the largest over the nodes of 3 max(rjac_l, rjac_r) s / dx, with s the
+     largest |lenr lambda - shift| of the node.
+   - gr_mhd_edge_flux_surf: the same flux on a face of an edge of the domain (gr_mhd_node_edge_flux),
+     for the trace of the boundary cell: with is_wall = 1 the flux of a perfectly conducting wall at
+     rest in the coordinates of the spacetime, with is_wall = 0 the Riemann flux between the state
+     and the exterior state, the trace of the boundary cell at the same node of its face on the side
+     ext_side, taken to the frame of the node with the legs of frame_ext.
+
+   The surface increments of a cell from the stored fluxes are those of the MHD kernels (mhd_surf)
+   with a unit Jacobian of the position map. */
+
+load("vlasov/dg_fluid/fluid-gr-euler.mac")$
+load("vlasov/dg_fluid/fluid-mhd.mac")$
+
+grMhdFlds : mhdFlds("sr_mhd")$
+grMhdStateStr : "J [D, S_x, S_y, S_z, tau, B^x, B^y, B^z, psi]"$
+grMhdFluxStr : mhdFluxStr("sr_mhd")$
+
+/* Volume term: gr_mhd_vol_<c>x_<basis>_p1(par, dxv, geom, map, press_fac, fluid, out). */
+calcGrMhdVol(fh, funcNm, cdim, basisFun) := block(
+  [nf, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, sub],
+
+  nf : length(grMhdFlds),
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  nodes : gaussOrd(2, cdim),
+  NN : length(nodes),
+
+  printf(fh, "#include <gkyl_gr_mhd_kernels.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const gkyl_mhd_inp *par, const double *dxv, ~%", funcNm),
+  printf(fh, "  const struct gkyl_gr_node_geom *geom, const struct gkyl_dg_map_vol *map, const double *press_fac, ~%"),
+  printf(fh, "  const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%"),
+  printf(fh, "  // par:       Equation of state, divergence scheme and speed c_h of the GLM correction.~%"),
+  printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
+  printf(fh, "  // geom:      Metric, its gradient and an orthonormal frame at the ~a volume Gauss-Legendre~%", NN),
+  printf(fh, "  //            nodes (node order of gkyl_dg_conf_nodal).~%"),
+  printf(fh, "  // map:       Terms of the map of the grid at the same nodes (J e^a_i and rjac, J the~%"),
+  printf(fh, "  //            Jacobian of the map times sqrt(gamma)): node q takes map[q].~%"),
+  printf(fh, "  // press_fac: At each node, 3 values: for each momentum component, rjac times the weak~%"),
+  printf(fh, "  //            divergence of alpha J e^a_i (nodes of the fluxes of the solve) minus~%"),
+  printf(fh, "  //            d_i (alpha sqrt(gamma)) / sqrt(gamma) at the node.~%"),
+  printf(fh, "  // fluid:     ~a, Fluid input state vector (momentum with~%", grMhdStateStr),
+  printf(fh, "  //            the index down, field with the index up, in the basis of the chart).~%"),
+  printf(fh, "  // out:       Incremented output.~%"),
+  printf(fh, "~%"),
+  for d : 1 thru cdim do
+    printf(fh, "  const double dx1~a = 2.0/dxv[~a]; ~%", d-1, d-1),
+  /* The GLM terms only with the GLM scheme (c_h may be set without it). */
+  printf(fh, "  const double ch = par->divb == GKYL_MHD_DIVB_GLM ? par->ch : 0.0; ~%"),
+  printf(fh, "~%"),
+
+  /* Node values of the state, by the conversion of gkyl_dg_conf_nodal. */
+  printf(fh, "  double qn[~a]; ~%", nf*NN),
+  for m : 1 thru nf do
+    printf(fh, "  dg_conf_nodal_conf_to_nodal_~ax_ser_p1(&fluid[~a], &qn[~a]); ~%", cdim, (m-1)*NC, (m-1)*NN),
+  printf(fh, "~%"),
+
+  for d : 1 thru cdim do
+    printf(fh, "  double flux~a[~a]; ~%", srCvars[d], nf*NN),
+  printf(fh, "  double src[~a]; ~%", nf*NN),
+  printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NN),
+  printf(fh, "    const double qv[~a] = {~a}; ~%", nf,
+    simplode(makelist(if m = 1 then "qn[q]" else sconcat("qn[", (m-1)*NN, " + q]"), m, 1, nf), ", ")),
+  printf(fh, "    double f[~a], s[~a]; ~%", nf*cdim, nf),
+  printf(fh, "    gr_mhd_node_terms(&par->eos, ch, ~a, &geom[q].metric, &geom[q].frame, map[q].rjac, ~%", cdim),
+  printf(fh, "      (const double (*)[3])map[q].jac_dual, &press_fac[3*q], qv, f, s); ~%"),
+  printf(fh, "    for (int c = 0; c < ~a; ++c) { ~%", nf),
+  for d : 1 thru cdim do
+    printf(fh, "      flux~a[~a*c + q] = f[~a]; ~%", srCvars[d], NN, if d = 1 then "c" else sconcat((d-1)*nf, " + c")),
+  printf(fh, "      src[~a*c + q] = s[c]; ~%", NN),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+
+  /* Quadrature of the volume term and of the source: the Gauss-Legendre weights are 1 for 2
+     points per direction. */
+  for m : 1 thru nf do (
+    printf(fh, "  double *out~a = &out[~a]; ~%", grMhdFlds[m], (m-1)*NC),
+    vol : makelist(0, k, 1, NC),
+    for k : 1 thru NC do (
+      for q : 1 thru NN do (
+        sub : makelist(varsC[i] = nodes[q][i], i, 1, cdim),
+        for d : 1 thru cdim do (
+          dpsi : diff(bC[k], varsC[d]),
+          flx : arraymake(eval_string(sconcat("flux", srCvars[d])), [(m-1)*NN + q-1]),
+          vol[k] : vol[k] + eval_string(sconcat("dx1", d-1))*subst(sub, dpsi)*flx
+        ),
+        /* D has no source. */
+        if (m > 1) then
+          vol[k] : vol[k] + subst(sub, bC[k])*arraymake(src, [(m-1)*NN + q-1])
+      )
+    ),
+    writeCIncrExprs1(eval_string(sconcat("out", grMhdFlds[m])), vol),
+    printf(fh, "~%")
+  ),
+
+  printf(fh, "} ~%")
+)$
+
+/* Numerical flux of the interface between the cells l and r along direction dir:
+   gr_mhd_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, fluid_l, fluid_r, flux). */
+calcGrMhdFluxSurf(dir, fh, funcNm, cdim, basisFun) := block(
+  [nf, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf, basisStr, evalStr, k, i, s],
+
+  nf : length(grMhdFlds),
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  cv : varsC[dir],
+  [surfVars, bSurf, surfNodes] : grEulerSurf(dir, cdim, basisFun, varsC),
+  NSurf : length(bSurf),
+  numNodes : length(surfNodes),
+  basisStr : sconcat(basisFun, "_", cdim, "x", "_p1"),
+
+  printf(fh, "#include <gkyl_gr_mhd_kernels.h> ~%"),
+  if cdim > 1 then (
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_surfx~a_eval_quad.h> ~%", basisFun, cdim, dir),
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim)
+  ),
+  printf(fh, "GKYL_CU_DH double ~a(const gkyl_mhd_inp *par, const double *dx, ~%", funcNm),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
+  printf(fh, "  const double *fluid_l, const double *fluid_r, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  printf(fh, "  // par:        Riemann solver (enum gkyl_wv_sr_mhd_rp), divergence scheme, equation of state~%"),
+  printf(fh, "  //             and speed c_h of the GLM correction of the flux at the interface.~%"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printGrEulerFaceGeomComments(fh, numNodes, "rjac[0] of the left cell, rjac[1] of the right cell"),
+  printf(fh, "  // fluid_l/r:  ~a, Fluid state in the cells~%", grMhdStateStr),
+  printf(fh, "  //             left/right of the interface (momentum with the index down, field with the~%"),
+  printf(fh, "  //             index up, in the basis of the chart).~%"),
+  printf(fh, "  // flux:       Output surface expansion of the numerical flux, along the direction of the~%"),
+  printf(fh, "  //             grid (~a, ~a modes each).~%", grMhdFluxStr, NSurf),
+  printf(fh, "  // Returns the CFL rate of the interface.~%"),
+  printf(fh, "~%"),
+  for s in ["l", "r"] do (
+    for k : 1 thru nf do
+      printf(fh, "  const double *~a_~a = &fluid_~a[~a]; ~%", grMhdFlds[k], s, s, (k-1)*NC),
+    printf(fh, "~%")
+  ),
+
+  printf(fh, "  double q_l[~a][~a] = {{0.0}}; ~%", numNodes, nf),
+  printf(fh, "  double q_r[~a][~a] = {{0.0}}; ~%", numNodes, nf),
+  printf(fh, "  double fhat[~a][~a] = {{0.0}}; ~%", numNodes, nf),
+  if cdim > 1 then (
+    for k : 1 thru nf do printf(fh, "  double flux_~a_quad[~a] = {0.0}; ~%", grMhdFlds[k], numNodes)
+  ),
+  printf(fh, "~%"),
+
+  /* States at the nodes, each trace divided by the trace of the projection of J of its cell. */
+  for i : 1 thru numNodes do (
+    for s in [["l", 1, "r", 0], ["r", -1, "l", 1]] do (
+      for k : 1 thru nf do (
+        if cdim = 1 then
+          evalStr : string(float(expand(subst(cv=s[2], doExpand1(eval_string(sconcat(grMhdFlds[k], "_", s[1])), bC)))))
+        else
+          evalStr : sconcat(basisStr, "_surfx", dir, "_eval_quad_node_", i-1, "_", s[3], "(", grMhdFlds[k], "_", s[1], ")"),
+        printf(fh, "  q_~a[~a][~a] = map[~a].rjac[~a]*(~a); ~%", s[1], i-1, k-1, i-1, s[4], evalStr)
+      )
+    ),
+    printf(fh, "~%"),
+    flush_output(fh)
+  ),
+
+  /* Numerical flux at each node in the frame of the node, back in the basis of the chart, and
+     the CFL rate. */
+  printf(fh, "  const enum gkyl_wv_sr_mhd_rp rp_type = (enum gkyl_wv_sr_mhd_rp)par->rp_type; ~%"),
+  printf(fh, "  double rate = 0.0; ~%"),
+  for i : 1 thru numNodes do
+    printf(fh, "  rate = fmax(rate, fmax(map[~a].rjac[0], map[~a].rjac[1])*gr_mhd_node_face_flux(rp_type, par->divb, &par->eos, par->ch, &frame[~a], q_l[~a], q_r[~a], fhat[~a])); ~%",
+      i-1, i-1, i-1, i-1, i-1, i-1),
+  printf(fh, "~%"),
+
+  for i : 1 thru numNodes do (
+    for k : 1 thru nf do (
+      if cdim = 1 then
+        printf(fh, "  flux[~a] = fhat[~a][~a]; ~%", k-1, i-1, k-1)
+      else
+        printf(fh, "  flux_~a_quad[~a] = fhat[~a][~a]; ~%", grMhdFlds[k], i-1, i-1, k-1)
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  if cdim > 1 then (
+    for k : 1 thru nf do
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_~a_quad, &flux[~a]); ~%", basisStr, grMhdFlds[k], (k-1)*NSurf),
+    printf(fh, "~%")
+  ),
+  printf(fh, "  return 3.0*rate/dx[~a]; ~%", dir-1),
+  printf(fh, "} ~%")
+)$
+
+/* Flux of a face on an edge of the domain along direction dir, between the trace of the boundary
+   cell and the exterior state:
+   gr_mhd_edge_flux_surf<dir>_<c>x_<basis>_p1(par, dx, frame, map, frame_ext, map_ext, edge_sign,
+   ext_side, is_wall, fluid_skin, flux). The trace of the boundary cell on one of its faces is the
+   even part of the expansion along dir plus the side of the face (-1 or +1) times its odd part. */
+calcGrMhdEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun) := block(
+  [nf, varsC, bC, NC, cv, surfVars, bSurf, surfNodes, numNodes, NSurf, basisStr, k, i, t, traces,
+   fld_e, up_e, lo_e, even_n, odd_n],
+
+  nf : length(grMhdFlds),
+
+  kill(varsC, bC),
+  [varsC, bC] : loadBasis(basisFun, cdim, 1),
+  NC : length(bC),
+  cv : varsC[dir],
+  [surfVars, bSurf, surfNodes] : grEulerSurf(dir, cdim, basisFun, varsC),
+  NSurf : length(bSurf),
+  numNodes : length(surfNodes),
+  basisStr : sconcat(basisFun, "_", cdim, "x", "_p1"),
+
+  printf(fh, "#include <gkyl_gr_mhd_kernels.h> ~%"),
+  if cdim > 1 then
+    printf(fh, "#include <gkyl_basis_~a_~ax_p1_upwind_quad_to_modal.h> ~%", basisFun, cdim),
+  printf(fh, "GKYL_CU_DH double ~a(const gkyl_mhd_inp *par, const double *dx, ~%", funcNm),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame, const struct gkyl_dg_map_face *map, ~%"),
+  printf(fh, "  const struct gkyl_gr_face_frame *frame_ext, const struct gkyl_dg_map_face *map_ext, ~%"),
+  printf(fh, "  int edge_sign, int ext_side, int is_wall, ~%"),
+  printf(fh, "  const double *fluid_skin, double* GKYL_RESTRICT flux) ~%{ ~%"),
+  printf(fh, "  // par:        Riemann solver (enum gkyl_wv_sr_mhd_rp), divergence scheme, equation of state~%"),
+  printf(fh, "  //             and speed c_h of the GLM correction of the flux at the face.~%"),
+  printf(fh, "  // dx[NDIM]:   Cell spacing (computational).~%"),
+  printGrEulerFaceGeomComments(fh, numNodes, "rjac[0] of the cell left of the face, rjac[1] of the cell right of it"),
+  printf(fh, "  // frame_ext:  Legs along which the exterior trace is taken at the same nodes: norm, tau1,~%"),
+  printf(fh, "  //             tau2 of frame_ext[i] at node i (the rest is not read).~%"),
+  printf(fh, "  // map_ext:    Terms of the map of the grid at the same nodes of the face of the boundary cell~%"),
+  printf(fh, "  //             on its side ext_side.~%"),
+  printf(fh, "  // edge_sign:  -1: the face is on the lower edge (the boundary cell is right of it); +1: on~%"),
+  printf(fh, "  //             the upper edge (the boundary cell is left of it).~%"),
+  printf(fh, "  // ext_side:   Face of the boundary cell whose trace gives the exterior state (-1: its lower~%"),
+  printf(fh, "  //             face; +1: its upper face).~%"),
+  printf(fh, "  // is_wall:    1: the edge is a perfectly conducting wall at rest in the coordinates of the~%"),
+  printf(fh, "  //             spacetime; 0: it is open to the exterior state.~%"),
+  printf(fh, "  // fluid_skin: ~a, Fluid state of the boundary~%", grMhdStateStr),
+  printf(fh, "  //             cell (momentum with the index down, field with the index up, in the basis~%"),
+  printf(fh, "  //             of the chart).~%"),
+  printf(fh, "  // flux:       Output surface expansion of the flux, along the direction of the grid~%"),
+  printf(fh, "  //             (~a, ~a modes each).~%", grMhdFluxStr, NSurf),
+  printf(fh, "  // Returns the CFL rate of the face.~%"),
+  printf(fh, "~%"),
+  printf(fh, "  const double es = edge_sign; ~%"),
+  printf(fh, "  // The boundary cell takes rjac[1] of the terms of the map on the lower edge, rjac[0] on the~%"),
+  printf(fh, "  // upper edge.~%"),
+  printf(fh, "  const int side = (1 - edge_sign)/2; ~%"),
+  printf(fh, "  // The same for the face of the exterior trace: rjac[1] on the lower face of the cell, rjac[0]~%"),
+  printf(fh, "  // on its upper face.~%"),
+  printf(fh, "  const double es_ext = ext_side; ~%"),
+  printf(fh, "  const int side_ext = (1 - ext_side)/2; ~%"),
+  printf(fh, "~%"),
+  for k : 1 thru nf do
+    printf(fh, "  const double *~a_skin = &fluid_skin[~a]; ~%", grMhdFlds[k], (k-1)*NC),
+  printf(fh, "~%"),
+
+  /* Traces of the boundary cell at the nodes of the face (q) and of the face of the exterior
+     trace (q_ext). */
+  traces : [["q", "es"], ["q_ext", "es_ext"]],
+  for t in traces do
+    printf(fh, "  double ~a[~a][~a]; ~%", t[1], numNodes, nf),
+  for k : 1 thru nf do (
+    fld_e : doExpand1(eval_string(sconcat(grMhdFlds[k], "_skin")), bC),
+    up_e : subst(cv=1, fld_e),
+    lo_e : subst(cv=-1, fld_e),
+    even_n : if cdim = 1 then [(up_e+lo_e)/2] else evAtNodes((up_e+lo_e)/2, surfNodes, surfVars),
+    odd_n : if cdim = 1 then [(up_e-lo_e)/2] else evAtNodes((up_e-lo_e)/2, surfNodes, surfVars),
+    for i : 1 thru numNodes do (
+      for t in traces do
+        printf(fh, "  ~a[~a][~a] = (~a)+~a*(~a); ~%", t[1], i-1, k-1, float(expand(even_n[i])), t[2], float(expand(odd_n[i])))
+    ),
+    flush_output(fh)
+  ),
+  printf(fh, "~%"),
+
+  /* Flux at each node in the frame of the node, returned to the basis of the chart:
+     flux_n[k][i] for component k and node i. */
+  printf(fh, "  const enum gkyl_wv_sr_mhd_rp rp_type = (enum gkyl_wv_sr_mhd_rp)par->rp_type; ~%"),
+  printf(fh, "  double flux_n[~a][~a]; ~%", nf, numNodes),
+  printf(fh, "  double rate = 0.0; ~%"),
+  printf(fh, "  for (int i = 0; i < ~a; ++i) { ~%", numNodes),
+  printf(fh, "    const double rjac = map[i].rjac[side]; ~%"),
+  printf(fh, "    const double rjac_ext = map_ext[i].rjac[side_ext]; ~%"),
+  printf(fh, "    double fhat[~a]; ~%", nf),
+  printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
+  printf(fh, "      q[i][k] *= rjac; ~%"),
+  printf(fh, "      q_ext[i][k] *= rjac_ext; ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "    double s = gr_mhd_node_edge_flux(rp_type, par->divb, &par->eos, par->ch, &frame[i], &frame_ext[i], ~%"),
+  printf(fh, "      edge_sign, is_wall, q[i], q_ext[i], fhat); ~%"),
+  printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
+  printf(fh, "    for (int k = 0; k < ~a; ++k) { ~%", nf),
+  printf(fh, "      flux_n[k][i] = fhat[k]; ~%"),
+  printf(fh, "    } ~%"),
+  printf(fh, "  } ~%"),
+  printf(fh, "~%"),
+  for k : 1 thru nf do (
+    if cdim = 1 then
+      printf(fh, "  flux[~a] = flux_n[~a][0]; ~%", k-1, k-1)
+    else
+      printf(fh, "  ~a_upwind_quad_to_modal(flux_n[~a], &flux[~a]); ~%", basisStr, k-1, (k-1)*NSurf)
+  ),
+  printf(fh, "~%"),
+  printf(fh, "  return 3.0*rate/dx[~a]; ~%", dir-1),
+  printf(fh, "} ~%")
+)$

@@ -1,0 +1,61 @@
+load("vlasov/dg_fluid/fluid-ten-moment.mac")$
+load("vlasov/dg_fluid/dg-fluid-kernel-lists.mac")$
+load(stringproc)$
+/* This script generates the kernels of the DG ten-moment equations, p = 1 (see
+   fluid-ten-moment.mac), and their header gkyl_ten_moment_kernels.h, which declares the kernels of
+   the list tenMomentKernels() (dg-fluid-kernel-lists.mac) that the loop generates, in the order of
+   the list. The physics (fluxes, Riemann solvers, eigensystem, rotations) is that of the frame
+   header moments/zero/gkyl_ten_moment_frame.h, which the header includes. */
+
+deco : "GKYL_CU_DH "$
+
+/* Return type and arguments of each kernel family. The interface flux returns the CFL rate of its
+   face. */
+tenMomentSignatures : [
+  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    sconcat("const ", tenMomentParType, " *par"), "const double *fluid", "double* GKYL_RESTRICT out"]]],
+  ["flux_surf", ["double", [sconcat("const ", tenMomentParType, " *par"),
+    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
+    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+    "double* GKYL_RESTRICT flux"]]],
+  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
+  ["limiter", ["void", ["double limiter_fac", sconcat("const ", tenMomentParType, " *par"),
+    "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
+]$
+
+block([fhH, prevCdim],
+  fhH : openw(sconcat("~/max-out/", tenMomentHeader)),
+  printf(fhH, "#pragma once ~%"),
+  printf(fhH, "#include <math.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
+  printf(fhH, "#include <gkyl_ten_moment_frame.h> ~%"),
+  printf(fhH, "#include <gkyl_util.h> ~%"),
+  printf(fhH, "EXTERN_C_BEG ~%"),
+  printf(fhH, "// Parameters of the fluxes and of the limiter of the ten-moment equations: the Riemann ~%"),
+  printf(fhH, "// solver (enum gkyl_wv_ten_moment_rp). ~%"),
+  printf(fhH, "typedef struct { int rp_type; } ~a; ~%", tenMomentParType),
+  printf(fhH, "~%"),
+  prevCdim : 0,
+  /* One kernel file and one declaration per record; a blank line closes the block of each
+     configuration space. */
+  for k in tenMomentKernels() do block([fam, name, dir, cdim, basisFun, polyOrder, kd, fh, sig],
+    [fam, name, dir, cdim, basisFun, polyOrder, kd] : k,
+    if (prevCdim # 0 and cdim # prevCdim) then printf(fhH, "~%"),
+    prevCdim : cdim,
+    disp(name),
+    fh : openw(sconcat("~/max-out/", name, ".c")),
+    if (fam = "vol") then calcTenMomentVol(fh, name, cdim, basisFun)
+    elseif (fam = "flux_surf") then calcTenMomentFluxSurf(dir, fh, name, cdim, basisFun)
+    elseif (fam = "surf") then calcTenMomentSurf(dir, fh, name, cdim, basisFun)
+    elseif (fam = "limiter") then calcTenMomentLimiter(dir, fh, name, cdim, basisFun)
+    else error("ms-fluid-ten-moment: unknown kernel family ", fam),
+    close(fh),
+    sig : assoc(fam, tenMomentSignatures),
+    printf(fhH, "~a~a ~a(~{~a~^, ~}); ~%", deco, sig[1], name, sig[2])
+  ),
+  printf(fhH, "~%"),
+  printf(fhH, "EXTERN_C_END ~%"),
+  close(fhH)
+)$
