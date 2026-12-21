@@ -12,7 +12,11 @@
    The coefficient of the first basis function is 2^(cdim/2) times the cell average. The
    differences of the averages stay in these units (limiter_fac relates them to the slopes), but
    the eigensystem is not homogeneous of degree 1 in the state (|B|^2 and psi^2 enter the pressure)
-   and is evaluated at the cell average itself. */
+   and is evaluated at the cell average itself.
+
+   The Newtonian state is in SI units with the permeability mu_0 of par: the local vectors enter the
+   frame header with their field and psi over sqrt(mu_0), and the recomposed vectors leave with
+   them times sqrt(mu_0). */
 load("vlasov/dg_fluid/char-limiter.mac")$
 load("vlasov/dg_fluid/fluid-mhd.mac")$
 
@@ -34,8 +38,10 @@ mhdLimiterSystem(kind, cdim) := block([pre, frm, flds, avgLines],
     "flds" = flds,
     "eqnDecl" = sconcat("const ", mhdParType(kind), " *par"),
     "eqnDoc" = "par:                    Equation of state and divergence scheme.",
-    "rotCall" = buildq([rotFn : sconcat(mhdRotPrefix(kind), "_rot_to_local")],
-      lambda([vin, vout], sconcat(rotFn, "(tau1, tau2, norm, ", vin, ", ", vout, "); "))),
+    "rotCall" = buildq([rotFn : sconcat(mhdRotPrefix(kind), "_rot_to_local"),
+        scaleIn : if kind = "mhd" then "gkyl_mhd_frame_scale_field(par->rsqrt_mu0, " else ""],
+      lambda([vin, vout], sconcat(rotFn, "(tau1, tau2, norm, ", vin, ", ", vout, "); ",
+        if scaleIn = "" then "" else sconcat(scaleIn, vout, ", ", vout, "); ")))),
     "vecs" = [1, 5],
     "numAmp" = 9,
     "setup" = if kind = "mhd" then buildq([avgLines], lambda([], append(avgLines, [
@@ -53,9 +59,11 @@ mhdLimiterSystem(kind, cdim) := block([pre, frm, flds, avgLines],
     "amp" = buildq([frm], lambda([tg, vc], [
       sconcat("double ", tg, "[9]; "),
       sconcat(frm, "_char_amp(par->divb, &eig, ", vc, ", ", tg, "); ")])),
-    "recompLines" = buildq([frm], lambda([am, out], [
+    "recompLines" = buildq([frm, kind], lambda([am, out], append([
       sconcat("double ", out, "[9]; "),
-      sconcat(frm, "_char_recomp(par->divb, &eig, ", am, ", ", out, "); ")]))
+      sconcat(frm, "_char_recomp(par->divb, &eig, ", am, ", ", out, "); ")],
+      if kind = "mhd" then [
+        sconcat("gkyl_mhd_frame_scale_field(par->sqrt_mu0, ", out, ", ", out, "); ")] else [])))
   ]
 )$
 
