@@ -9,9 +9,9 @@
      product of two p = 1 factors, so this equals the exactly integrated volume term of the p = 1
      interpolants of the node values;
    - the surface terms as two kernels, as the Euler surface kernels: the numerical flux of one
-     interface, that of the Riemann solver and equation of state in par (sr_euler_numerical_flux of
-     gkyl_wv_sr_euler_priv.h, sr_ultra_rel_euler_numerical_flux of gkyl_wv_sr_ultra_rel_euler_priv.h:
-     each face state recovered once) at the surface Gauss-Legendre nodes, which also returns the
+     interface, that of the Riemann solver (par->numerical_flux) and equation of state in par
+     (sr_euler_numerical_flux_t of gkyl_wv_sr_euler_priv.h, sr_ultra_rel_euler_numerical_flux_t of
+     gkyl_wv_sr_ultra_rel_euler_priv.h: each face state recovered once) at the surface Gauss-Legendre nodes, which also returns the
      CFL rate of the interface, and the increments of a cell from the stored fluxes of its two
      faces. */
 
@@ -249,7 +249,7 @@ calcSrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
      absolute speed. */
   printf(fh, "  double amax = 0.0; ~%"),
   for i : 1 thru numNodes do
-    printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", pre, eosArg, i-1, i-1, i-1),
+    printf(fh, "  amax = fmax(amax, par->numerical_flux(~a, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", eosArg, i-1, i-1, i-1),
   printf(fh, "~%"),
 
   /* Stage 3: scaled by the face length ratio and rotated back to the global frame. */

@@ -23,7 +23,7 @@
    - gr_euler_flux_surf: the numerical flux of one interface as an expansion on the surface
      basis. At each surface node each cell divides its trace of the state by its own trace of the
      projection of J (rjac[0] of the left cell, rjac[1] of the right cell), the two states are
-     taken to the frame of the node and passed to the Riemann solver of gr_euler_numerical_flux
+     taken to the frame of the node and passed to the Riemann solver of par (par->numerical_flux)
      with the lenr and the shift of the frame (which carry the area element of the face and
      sqrt(gamma)), and the flux returns to the basis of the chart with the reciprocal triple. It
      returns the CFL rate of the interface, the largest over the nodes of
@@ -255,8 +255,8 @@ calcGrEulerFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
      and the CFL rate. */
   printf(fh, "  double rate = 0.0; ~%"),
   for i : 1 thru numNodes do
-    printf(fh, "  rate = fmax(rate, fmax(map[~a].rjac[0], map[~a].rjac[1])*~a_numerical_flux(par->rp_type, ~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a])); ~%",
-      i-1, i-1, pre, eosArg, i-1, i-1, i-1, i-1, i-1),
+    printf(fh, "  rate = fmax(rate, fmax(map[~a].rjac[0], map[~a].rjac[1])*par->numerical_flux(~a, q_l_local[~a], q_r_local[~a], frame[~a].lenr, frame[~a].shift[0], fhat_local[~a])); ~%",
+      i-1, i-1, eosArg, i-1, i-1, i-1, i-1, i-1),
   printf(fh, "~%"),
 
   /* Stage 3: rotated back with the reciprocal triple of the frame of the node. */
@@ -382,7 +382,7 @@ calcGrEulerEdgeFluxSurf(dir, fh, funcNm, cdim, basisFun, isUltraRel) := block(
   printf(fh, "    } ~%"),
   printf(fh, "    ~a_frame_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", pre),
   printf(fh, "    ~a_frame_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); ~%", pre),
-  printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, ~a, frame[i].lenr, frame[i].shift[0], ~%", pre, eosArg),
+  printf(fh, "    double s = ~a_edge_numerical_flux(par->numerical_flux, ~a, frame[i].lenr, frame[i].shift[0], ~%", pre, eosArg),
   printf(fh, "      edge_sign, is_wall, q_local, q_ext_local, fhat_local); ~%"),
   printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
   printf(fh, "    ~a_frame_rot_to_global(frame[i].tau1, frame[i].tau2, frame[i].norm, fhat_local, fhat); ~%", pre),

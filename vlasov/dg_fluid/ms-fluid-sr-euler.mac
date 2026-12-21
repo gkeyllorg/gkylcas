@@ -40,9 +40,18 @@ for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
   printf(fhH, "#include <gkyl_util.h> ~%"),
   printf(fhH, "EXTERN_C_BEG ~%"),
   if ultraRel then
-    printf(fhH, "typedef struct { enum gkyl_wv_sr_ultra_rel_euler_rp rp_type; double gas_gamma; } gkyl_sr_ultra_rel_euler_inp; ~%")
-  else
-    printf(fhH, "typedef struct { enum gkyl_wv_sr_euler_rp rp_type; struct sr_euler_eos eos; } gkyl_sr_euler_inp; ~%"),
+    (
+    printf(fhH, "// Parameters of the fluxes: the Riemann solver, the adiabatic index, and the numerical flux ~%"),
+    printf(fhH, "// function of the solver (sr_ultra_rel_euler_numerical_flux_func; set where the struct lives, ~%"),
+    printf(fhH, "// host or device). ~%"),
+    printf(fhH, "typedef struct { enum gkyl_wv_sr_ultra_rel_euler_rp rp_type; double gas_gamma; sr_ultra_rel_euler_numerical_flux_t numerical_flux; } gkyl_sr_ultra_rel_euler_inp; ~%")
+    )
+  else (
+    printf(fhH, "// Parameters of the fluxes: the Riemann solver, the equation of state, and the numerical flux ~%"),
+    printf(fhH, "// function of the solver (sr_euler_numerical_flux_func; set where the struct lives, host or ~%"),
+    printf(fhH, "// device). ~%"),
+    printf(fhH, "typedef struct { enum gkyl_wv_sr_euler_rp rp_type; struct sr_euler_eos eos; sr_euler_numerical_flux_t numerical_flux; } gkyl_sr_euler_inp; ~%")
+    ),
   printf(fhH, "~%"),
   if not ultraRel then (
     printf(fhH, "// Largest |lambda| along direction d of a state with velocity component v_d, |v|^2 = v2 and ~%"),

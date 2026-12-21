@@ -42,7 +42,11 @@ printf(fh, "#include <gkyl_dg_map.h> ~%")$
 printf(fh, "#include <gkyl_maxwell_frame.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
-printf(fh, "typedef struct { enum gkyl_maxwell_frame_rp rp_type; double tau, c, chi, gamma; } gkyl_maxwell_inp; ~%")$
+printf(fh, "// Parameters of the kernels: the Riemann solver, the fraction tau of the Roe dissipation, the ~%")$
+printf(fh, "// speed of light, the factors of the speeds of the correction potentials, and the numerical flux ~%")$
+printf(fh, "// function of the solver (gkyl_maxwell_frame_numerical_flux_func; set where the struct lives, ~%")$
+printf(fh, "// host or device). ~%")$
+printf(fh, "typedef struct { enum gkyl_maxwell_frame_rp rp_type; double tau, c, chi, gamma; gkyl_maxwell_frame_numerical_flux_t numerical_flux; } gkyl_maxwell_inp; ~%")$
 printf(fh, "~%")$
 
 decorator : "GKYL_CU_DH "$

@@ -7,9 +7,9 @@
      At each surface node, each cell divides its trace of the state by its own trace of the
      projection of J (rjac[0] of the left cell, rjac[1] of the right cell), so that a uniform
      state has no jump; the two states are taken to the frame of the node (norm, tau1, tau2 with
-     the index up, orthonormal in the metric of the chart), passed to the Riemann solver
-     par->rp_type of moments/zero/gkyl_euler_frame.h (Roe, HLLC, Lax, HLL) or
-     gkyl_iso_euler_frame.h (Lax, Roe), which the finite-volume solvers share, with the lenr of
+     the index up, orthonormal in the metric of the chart), passed to the Riemann solver of par
+     (par->waves, a waves function of moments/zero/gkyl_euler_frame.h: Roe, HLLC, Lax, HLL; or of
+     gkyl_iso_euler_frame.h: Lax, Roe), which the finite-volume solvers share, with the lenr of
      the node (the area element of the face), and the flux F(q_l) + amdq, with amdq the
      left-going fluctuation, returns to the basis of the chart with the reciprocal vectors of the
      frame. The node values of the flux are then converted to an expansion on the surface basis
@@ -151,12 +151,12 @@ calcEulerFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) := blo
   /* Stage 2: waves and speeds of the Riemann solver, and the largest absolute speed of each
      node. */
   printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", numNodes),
-  printf(fh, "    smax[n] = ~a_waves(par->rp_type, par->~a, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); ~%", frameHd, param),
+  printf(fh, "    smax[n] = par->waves(par->~a, delta[n], q_l_local[n], q_r_local[n], waves[n], speeds[n]); ~%", param),
   printf(fh, "  } ~%"),
   printf(fh, "~%"),
 
   /* Stage 3: fluctuations (the speeds scaled by the area element of the face), and the rate. */
-  printf(fh, "  const int num_waves = ~a_num_waves(par->rp_type); ~%", frameHd),
+  printf(fh, "  const int num_waves = par->num_waves; ~%"),
   printf(fh, "  double rate = 0.0; ~%"),
   printf(fh, "  for (int n = 0; n < ~a; ++n) { ~%", numNodes),
   printf(fh, "    for (int i = 0; i < num_waves; ++i) { ~%"),
@@ -298,7 +298,7 @@ calcEulerEdgeFluxSurfInDir(dir, fh, funcNm, cdim, basisFun, polyOrder, isIso) :=
   printf(fh, "    } ~%"),
   printf(fh, "    ~a_rot_to_local(frame[i].tau1, frame[i].tau2, frame[i].norm, q[i], q_local); ~%", frameHd),
   printf(fh, "    ~a_rot_to_local(frame_ext[i].tau1, frame_ext[i].tau2, frame_ext[i].norm, q_ext[i], q_ext_local); ~%", frameHd),
-  printf(fh, "    double s = ~a_edge_numerical_flux(par->rp_type, par->~a, frame[i].lenr, edge_sign, edge_type, ~%", frameHd, param),
+  printf(fh, "    double s = ~a_edge_numerical_flux(par->waves, par->num_waves, par->~a, frame[i].lenr, edge_sign, edge_type, ~%", frameHd, param),
   printf(fh, "      q_local, q_ext_local, fhat_local); ~%"),
   printf(fh, "    rate = fmax(rate, rjac*s); ~%"),
   printf(fh, "    gkyl_gr_metric_point_recip_triple(frame[i].norm, frame[i].tau1, frame[i].tau2, conorm, cotau1, cotau2); ~%"),

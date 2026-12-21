@@ -7,21 +7,20 @@ load(stringproc)$
    list. The physics (equation of state, primitive recovery, Riemann solvers in the frames of the
    nodes, coordinate fluxes, geometric source) is that of the wave equation object and of the source
    updater, in moments/zero/gkyl_wv_gr_mhd_priv.h and moments/zero/gkyl_gr_mhd_source_priv.h, which
-   the header includes; the parameters are those of the MHD kernels (gkyl_mhd_inp of
-   gkyl_mhd_kernels.h), with the Riemann solver of SR MHD. */
+   the header includes. */
 
 deco : "GKYL_CU_DH "$
 
 /* Return type and arguments of each kernel family. The interface flux returns the CFL rate of its
    face. */
 grMhdSignatures : [
-  ["vol", ["void", ["const gkyl_mhd_inp *par", "const double *dxv", "const struct gkyl_gr_node_geom *geom",
-    "const struct gkyl_dg_map_vol *map", "const double *press_fac", "const double *fluid",
+  ["vol", ["void", ["const gkyl_gr_mhd_inp *par", "const double *dxv", "const struct gkyl_gr_node_geom *geom",
+    "const struct gkyl_dg_map_vol *map", "const double *press_fac", "const double *prim", "const double *fluid",
     "double* GKYL_RESTRICT out"]]],
-  ["flux_surf", ["double", ["const gkyl_mhd_inp *par",
+  ["flux_surf", ["double", ["const gkyl_gr_mhd_inp *par",
     "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
     "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
-  ["edge_flux_surf", ["double", ["const gkyl_mhd_inp *par",
+  ["edge_flux_surf", ["double", ["const gkyl_gr_mhd_inp *par",
     "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
     "const struct gkyl_gr_face_frame *frame_ext",
     "const struct gkyl_dg_map_face *map_ext", "int edge_sign", "int ext_side", "int is_wall",
@@ -36,10 +35,14 @@ block([fhH, prevCdim, k],
   printf(fhH, "#include <gkyl_dg_map.h> ~%"),
   printf(fhH, "#include <gkyl_gr_metric_point.h> ~%"),
   printf(fhH, "#include <gkyl_gr_mhd_source_priv.h> ~%"),
-  printf(fhH, "#include <gkyl_mhd_kernels.h> ~%"),
   printf(fhH, "#include <gkyl_wv_gr_mhd_priv.h> ~%"),
   printf(fhH, "#include <gkyl_util.h> ~%"),
   printf(fhH, "EXTERN_C_BEG ~%"),
+  printf(fhH, "// Parameters of the fluxes and of the volume term: the Riemann solver, the divergence scheme ~%"),
+  printf(fhH, "// (GLM or none), the equation of state, the speed c_h of the GLM correction, and the numerical ~%"),
+  printf(fhH, "// flux function of the solver in the frame of a face (that of SR MHD, ~%"),
+  printf(fhH, "// gkyl_sr_mhd_frame_numerical_flux_func; set where the struct lives, host or device). ~%"),
+  printf(fhH, "typedef struct { enum gkyl_wv_gr_mhd_rp rp_type; enum gkyl_wv_mhd_div_constraint divb; struct sr_euler_eos eos; double ch; gkyl_sr_mhd_frame_numerical_flux_t numerical_flux; } gkyl_gr_mhd_inp; ~%"),
   printf(fhH, "~%"),
 
   /* One kernel file and one declaration per record; a blank line closes the block of each

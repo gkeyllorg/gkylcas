@@ -51,7 +51,10 @@ printf(fh, "#include <gkyl_gr_metric_point.h> ~%")$
 printf(fh, "#include <gkyl_wave_geom.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
-printf(fh, "typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; } gkyl_euler_inp; ~%")$
+printf(fh, "// Parameters of the fluxes: the Riemann solver, the adiabatic index, and the number of waves ~%")$
+printf(fh, "// and the waves function of the solver (gkyl_euler_frame_num_waves, ~%")$
+printf(fh, "// gkyl_euler_frame_waves_func; set where the struct lives, host or device). ~%")$
+printf(fh, "typedef struct { enum gkyl_wv_euler_rp rp_type; double gas_gamma; int num_waves; gkyl_euler_frame_waves_t waves; } gkyl_euler_inp; ~%")$
 printf(fh, "~%")$
 
 for kl in [["Volume terms: fluxes and chart source (dg_fluid/ms-fluid-euler-vol.mac).", eulerVolKernels(false)],
@@ -75,7 +78,10 @@ printf(fh, "#include <gkyl_gr_metric_point.h> ~%")$
 printf(fh, "#include <gkyl_wave_geom.h> ~%")$
 printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%")$
-printf(fh, "typedef struct { enum gkyl_wv_iso_euler_rp rp_type; double vt; } gkyl_iso_euler_inp; ~%")$
+printf(fh, "// Parameters of the fluxes: the Riemann solver, the thermal speed, and the number of waves and ~%")$
+printf(fh, "// the waves function of the solver (gkyl_iso_euler_frame_num_waves, ~%")$
+printf(fh, "// gkyl_iso_euler_frame_waves_func; set where the struct lives, host or device). ~%")$
+printf(fh, "typedef struct { enum gkyl_wv_iso_euler_rp rp_type; double vt; int num_waves; gkyl_iso_euler_frame_waves_t waves; } gkyl_iso_euler_inp; ~%")$
 printf(fh, "~%")$
 
 for kl in [["Volume terms: fluxes and chart source (dg_fluid/ms-fluid-iso-euler.mac).", eulerVolKernels(true)],

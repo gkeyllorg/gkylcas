@@ -8,14 +8,15 @@
    - The volume term, by 2^cdim-point Gauss-Legendre quadrature of the flux at the interior nodes,
      from the node values of the state (dg_conf_nodal_conf_to_nodal). The flux of a node along
      direction d is that of the frame header for the state with the vector components (momentum and
-     field) in the cyclic order (d, d+1, d+2), a rotation that puts d along the normal; SR MHD
-     recovers the primitive variables of each node once (gkyl_sr_mhd_frame_prim) and rotates their
-     vectors the same way. The CFL rate is that of the faces; the volume kernels return none.
+     field) in the cyclic order (d, d+1, d+2), a rotation that puts d along the normal; that of SR
+     MHD is gkyl_sr_mhd_frame_node_flux, from the node values of the state and of the primitive
+     variables [v_x, v_y, v_z, p, 1/W^2], an input of the kernel (as in SR Euler). The CFL rate is that of the faces; the volume kernels return none.
    - The surface terms as two kernels, as the Euler surface kernels: the numerical flux of one
-     interface at the surface Gauss-Legendre nodes (gkyl_mhd_frame_numerical_flux,
-     gkyl_sr_mhd_frame_numerical_flux: the Riemann solver, the divergence scheme and the speed c_h
-     of par, scaled by the face length ratio lenr of the geometry), which also returns the CFL rate
-     of the interface, and the increments of a cell from the stored fluxes of its two faces.
+     interface at the surface Gauss-Legendre nodes (gkyl_mhd_frame_numerical_flux with the waves
+     function of par, as Euler; the numerical flux function of par for SR MHD, as SR Euler: the
+     Riemann solver, the divergence scheme and the speed c_h of par, scaled by the face length
+     ratio lenr of the geometry), which also returns the CFL rate of the interface, and the
+     increments of a cell from the stored fluxes of its two faces.
 
    The GLM correction enters through the fluxes only (B_n: c_h psi, psi: c_h B_n, and in Newtonian
    MHD the energy flux c_h psi B_n); its damping is a source of the app. The eight-wave scheme has
@@ -42,21 +43,18 @@ mhdStateStr(kind) := if kind = "mhd" then "[rho, rho u_x, rho u_y, rho u_z, E, B
 mhdFluxStr(kind) := if kind = "mhd" then "[F_rho, F_rhoux, F_rhouy, F_rhouz, F_E, F_Bx, F_By, F_Bz, F_psi]"
   else "[F_D, F_Sx, F_Sy, F_Sz, F_tau, F_Bx, F_By, F_Bz, F_psi]"$
 /* Prefix of the kernels, and of the functions of the frame header gkyl_<prefix>_frame.h. Both
-   systems share the header gkyl_mhd_kernels.h and the parameters gkyl_mhd_inp (rp_type is the
-   Riemann solver of the wave equation object of the system, gas_gamma the adiabatic index of
-   Newtonian MHD, eos the equation of state of SR MHD). */
+   systems share the header gkyl_mhd_kernels.h; their parameters are gkyl_mhd_inp (Newtonian) and
+   gkyl_sr_mhd_inp (special relativistic). */
 mhdPrefix(kind) := kind$
 mhdHeader : "gkyl_mhd_kernels.h"$
 mhdFramePrefix(kind) := sconcat("gkyl_", kind, "_frame")$
 /* Rotations of the state to and from the frame of a face: the two systems have the same vectors
    (momentum at 1, field at 5), rotated by gkyl_mhd_frame_rot_to_local / _to_global. */
 mhdRotPrefix(kind) := "gkyl_mhd_frame"$
-mhdParType(kind) := "gkyl_mhd_inp"$
-/* Factor of the field and psi components of a flux of the frame header (Newtonian MHD: back to SI
-   units). */
-mhdFieldFac(kind) := if kind = "mhd" then "par->sqrt_mu0*" else ""$
+mhdParType(kind) := if kind = "mhd" then "gkyl_mhd_inp" else "gkyl_sr_mhd_inp"$
 
-/* Volume term: <kind>_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, par, fluid, out). */
+/* Volume term: mhd_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, par, fluid, out) and
+   sr_mhd_vol_<c>x_<basis>_p1(w, dxv, jacob_pos, par, prim, fluid, out). */
 calcMhdVol(fh, funcNm, cdim, basisFun, kind) := block(
   [flds, nf, pre, frm, varsC, bC, NC, nodes, NN, d, k, q, m, i, vol, dpsi, flx, cyc, cx],
 
@@ -73,12 +71,18 @@ calcMhdVol(fh, funcNm, cdim, basisFun, kind) := block(
 
   printf(fh, "#include <~a> ~%", mhdHeader),
   printf(fh, "GKYL_CU_DH void ~a(const double *w, const double *dxv, const double *jacob_pos, ~%", funcNm),
-  printf(fh, "  const ~a *par, const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%", mhdParType(kind)),
+  printf(fh, "  const ~a *par, ~aconst double *fluid, double* GKYL_RESTRICT out) ~%{ ~%", mhdParType(kind),
+    if kind = "sr_mhd" then "const double *prim, " else ""),
   printf(fh, "  // w[NDIM]:   Cell-center coordinates.~%"),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational).~%"),
   printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal~%"),
   printf(fh, "  //            entries): the physical size of the cell in direction d is J_d dxv[d].~%"),
-  printf(fh, "  // par:       Equation of state, divergence scheme and speed c_h of the GLM correction.~%"),
+  printf(fh, "  // par:       ~aivergence scheme and speed c_h of the GLM correction.~%",
+    if kind = "sr_mhd" then "D" else "Equation of state, d"),
+  if kind = "sr_mhd" then (
+    printf(fh, "  // prim:      Primitive variables at the ~a interior Gauss-Legendre nodes (node order of~%", NN),
+    printf(fh, "  //            gkyl_dg_conf_nodal), in blocks [v_x, v_y, v_z, p, 1/W^2].~%")
+  ),
   printf(fh, "  // fluid:     ~a, Fluid input state vector.~%", mhdStateStr(kind)),
   printf(fh, "  // out:       Incremented output.~%"),
   printf(fh, "~%"),
@@ -102,38 +106,35 @@ calcMhdVol(fh, funcNm, cdim, basisFun, kind) := block(
     printf(fh, "  double flux~a[~a]; ~%", mhdCvars[d], nf*NN),
   printf(fh, "  for (int q = 0; q < ~a; ++q) { ~%", NN),
   if kind = "sr_mhd" then (
-    printf(fh, "    const double qq[9] = {qn[q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q]}; ~%",
-      NN, 2*NN, 3*NN, 4*NN, 5*NN, 6*NN, 7*NN, 8*NN),
-    printf(fh, "    struct gkyl_sr_mhd_prim pq; ~%"),
-    printf(fh, "    gkyl_sr_mhd_frame_prim(&par->eos, qq, &pq); ~%")
-  ),
-  for d : 1 thru cdim do (
-    /* Vector components in the cyclic order that starts at d (0-based). */
-    cyc : makelist(mod(d-1 + i, 3), i, 0, 2),
-    cx : mhdCvars[d],
-    printf(fh, "    // Direction ~a along the normal: vector components in the order (~a, ~a, ~a). ~%",
-      cx, mhdCvars[cyc[1]+1], mhdCvars[cyc[2]+1], mhdCvars[cyc[3]+1]),
-    printf(fh, "    const double q~a[9] = {qn[q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q]}; ~%",
-      cx, (1+cyc[1])*NN, (1+cyc[2])*NN, (1+cyc[3])*NN, 4*NN, (5+cyc[1])*NN, (5+cyc[2])*NN, (5+cyc[3])*NN, 8*NN),
-    printf(fh, "    double f~a[9]; ~%", cx),
-    if kind = "mhd" then
-      printf(fh, "    ~a_flux(par->gas_gamma, ch, q~a, f~a); ~%", frm, cx, cx)
-    else (
-      printf(fh, "    struct gkyl_sr_mhd_prim p~a = pq; ~%", cx),
-      for i : 1 thru 3 do (
-        printf(fh, "    p~a.u[~a] = pq.u[~a]; ~%", cx, i-1, cyc[i]),
-        printf(fh, "    p~a.v[~a] = pq.v[~a]; ~%", cx, i-1, cyc[i]),
-        printf(fh, "    p~a.b[~a] = pq.b[~a]; ~%", cx, i-1, cyc[i])
-      ),
-      printf(fh, "    ~a_flux(ch, q~a, &p~a, f~a); ~%", frm, cx, cx, cx)
-    ),
-    printf(fh, "    flux~a[q] = f~a[0]; ~%", cx, cx),
-    for i : 1 thru 3 do
-      printf(fh, "    flux~a[~a + q] = f~a[~a]; ~%", cx, (1+cyc[i])*NN, cx, i),
-    printf(fh, "    flux~a[~a + q] = f~a[4]; ~%", cx, 4*NN, cx),
-    for i : 1 thru 3 do
-      printf(fh, "    flux~a[~a + q] = ~af~a[~a]; ~%", cx, (5+cyc[i])*NN, mhdFieldFac(kind), cx, 4+i),
-    printf(fh, "    flux~a[~a + q] = ~af~a[8]; ~%", cx, 8*NN, mhdFieldFac(kind), cx)
+    printf(fh, "    const double qv[9] = {~a}; ~%",
+      simplode(makelist(if m = 1 then "qn[q]" else sconcat("qn[", (m-1)*NN, " + q]"), m, 1, nf), ", ")),
+    printf(fh, "    const double pv[5] = {~a}; ~%",
+      simplode(makelist(if m = 1 then "prim[q]" else sconcat("prim[", (m-1)*NN, " + q]"), m, 1, 5), ", ")),
+    printf(fh, "    double f[9]; ~%"),
+    for d : 1 thru cdim do (
+      printf(fh, "    ~a_node_flux(ch, ~a, qv, pv, f); ~%", frm, d-1),
+      printf(fh, "    for (int m = 0; m < 9; ++m) flux~a[~a*m + q] = f[m]; ~%", mhdCvars[d], NN)
+    )
+  )
+  else (
+    for d : 1 thru cdim do (
+      /* Vector components in the cyclic order that starts at d (0-based). */
+      cyc : makelist(mod(d-1 + i, 3), i, 0, 2),
+      cx : mhdCvars[d],
+      printf(fh, "    // Direction ~a along the normal: vector components in the order (~a, ~a, ~a). ~%",
+        cx, mhdCvars[cyc[1]+1], mhdCvars[cyc[2]+1], mhdCvars[cyc[3]+1]),
+      printf(fh, "    const double q~a[9] = {qn[q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q], qn[~a + q]}; ~%",
+        cx, (1+cyc[1])*NN, (1+cyc[2])*NN, (1+cyc[3])*NN, 4*NN, (5+cyc[1])*NN, (5+cyc[2])*NN, (5+cyc[3])*NN, 8*NN),
+      printf(fh, "    double f~a[9]; ~%", cx),
+      printf(fh, "    ~a_flux(par->gas_gamma, ch, q~a, f~a); ~%", frm, cx, cx),
+      printf(fh, "    flux~a[q] = f~a[0]; ~%", cx, cx),
+      for i : 1 thru 3 do
+        printf(fh, "    flux~a[~a + q] = f~a[~a]; ~%", cx, (1+cyc[i])*NN, cx, i),
+      printf(fh, "    flux~a[~a + q] = f~a[4]; ~%", cx, 4*NN, cx),
+      for i : 1 thru 3 do
+        printf(fh, "    flux~a[~a + q] = ~af~a[~a]; ~%", cx, (5+cyc[i])*NN, "par->sqrt_mu0*", cx, 4+i),
+      printf(fh, "    flux~a[~a + q] = ~af~a[8]; ~%", cx, 8*NN, "par->sqrt_mu0*", cx)
+    )
   ),
   printf(fh, "  } ~%"),
   printf(fh, "~%"),
@@ -257,9 +258,9 @@ calcMhdFluxSurf(dir, fh, funcNm, cdim, basisFun, kind) := block(
   printf(fh, "  double amax = 0.0; ~%"),
   for i : 1 thru numNodes do (
     if kind = "mhd" then
-      printf(fh, "  amax = fmax(amax, ~a_numerical_flux((enum gkyl_wv_mhd_rp) par->rp_type, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", frm, i-1, i-1, i-1)
+      printf(fh, "  amax = fmax(amax, ~a_numerical_flux(par->waves, par->num_waves, par->divb, par->gas_gamma, par->ch, lenr, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", frm, i-1, i-1, i-1)
     else
-      printf(fh, "  amax = fmax(amax, ~a_numerical_flux((enum gkyl_wv_sr_mhd_rp) par->rp_type, par->divb, &par->eos, par->ch, &face, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", frm, i-1, i-1, i-1)
+      printf(fh, "  amax = fmax(amax, par->numerical_flux(par->divb, &par->eos, par->ch, &face, q_l_local[~a], q_r_local[~a], fhat_local[~a])); ~%", i-1, i-1, i-1)
   ),
   printf(fh, "~%"),
 
