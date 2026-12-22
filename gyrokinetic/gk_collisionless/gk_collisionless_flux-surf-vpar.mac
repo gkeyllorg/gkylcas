@@ -294,10 +294,10 @@ buildGKFluxVparKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no_b
           printf(fh, "  alpha_quad += -(~a)/m_/bmag_quad * 1/q_*dualcurlbhat_quad[~a]*(~a); ~%", dH_dz_nodes[2][j1index], 2, mvpar_j1),
           /* EM - A * ∇ x b . ∇H dψ/dvpar*/
           printf(fh, "  alpha_quad += -1.0/m_/bmag_quad * (~a)*dualcurlbhat_quad[~a]; ~%", apargradH_nodes[1][j1index], 0),
-          printf(fh, "  alpha_quad += -1.0/m_/bmag_quad * (~a)*dualcurlbhat_quad[~a]; ~%", apargradH_nodes[2][j1index], 2),
+          printf(fh, "  alpha_quad += -1.0/m_/bmag_quad * (~a)*dualcurlbhat_quad[~a]; ~%", apargradH_nodes[3][j1index], 2),
           /* EM - ∇H x ∇A . b dψ/dvpar */
-          /* Only b_2 term is non zero in 2x2v */
-          printf(fh, "  alpha_quad += -bioverJB_quad[~a]/m_ *(~a); ~%", 2, gradHxgradA_nodes[2][j1index])
+          /* Only the y component of ∇H x ∇A is nonzero in 2x2v */
+          printf(fh, "  alpha_quad += -bioverJB_quad[~a]/m_ *(~a); ~%", 1, gradHxgradA_nodes[2][j1index])
         )
         /* The 1x curvature contributions (ES and Apar) are disabled to match the
            parallel-only configuration surface flux and volume operator; ∇H x ∇A . b
