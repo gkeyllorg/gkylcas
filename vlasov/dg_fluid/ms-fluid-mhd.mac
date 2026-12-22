@@ -15,14 +15,18 @@ deco : "GKYL_CU_DH "$
 /* Return type and arguments of each kernel family. The interface flux returns the CFL rate of its
    face. */
 mhdSignatures(kind) := [
-  ["vol", ["void", append(["const double *w", "const double *dxv", "const double *jacob_pos",
-    sconcat("const ", mhdParType(kind), " *par")], if kind = "sr_mhd" then ["const double *prim"] else [],
+  ["vol", ["void", append([sconcat("const ", mhdParType(kind), " *par"), "const double *dxv",
+    "const struct gkyl_dg_map_vol *map"], if kind = "sr_mhd" then ["const double *prim"] else [],
     ["const double *fluid", "double* GKYL_RESTRICT out"])]],
   ["flux_surf", ["double", [sconcat("const ", mhdParType(kind), " *par"),
-    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
-    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+    "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
+    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
+  ["edge_flux_surf", ["double", [sconcat("const ", mhdParType(kind), " *par"),
+    "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
+    "const struct gkyl_gr_face_frame *frame_ext", "const struct gkyl_dg_map_face *map_ext",
+    "int edge_sign", "int ext_side", "int is_wall", "const double *fluid_skin",
     "double* GKYL_RESTRICT flux"]]],
-  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+  ["surf", ["double", ["const double *w", "const double *dxv",
     "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
   ["limiter", ["void", ["double limiter_fac", sconcat("const ", mhdParType(kind), " *par"),
     "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
@@ -33,6 +37,8 @@ block([fhH, prevCdim],
   printf(fhH, "#pragma once ~%"),
   printf(fhH, "#include <math.h> ~%"),
   printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_map.h> ~%"),
+  printf(fhH, "#include <gkyl_gr_metric_point.h> ~%"),
   printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
   printf(fhH, "#include <gkyl_mhd_frame.h> ~%"),
   printf(fhH, "#include <gkyl_sr_mhd_frame.h> ~%"),
@@ -64,6 +70,7 @@ block([fhH, prevCdim],
       fh : openw(sconcat("~/max-out/", name, ".c")),
       if (fam = "vol") then calcMhdVol(fh, name, cdim, basisFun, kind)
       elseif (fam = "flux_surf") then calcMhdFluxSurf(dir, fh, name, cdim, basisFun, kind)
+      elseif (fam = "edge_flux_surf") then calcMhdEdgeFluxSurf(dir, fh, name, cdim, basisFun, kind)
       elseif (fam = "surf") then calcMhdSurf(dir, fh, name, cdim, basisFun, kind)
       elseif (fam = "limiter") then calcMhdLimiter(dir, fh, name, cdim, basisFun, kind)
       else error("ms-fluid-mhd: unknown kernel family ", fam),

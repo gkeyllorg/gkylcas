@@ -12,13 +12,17 @@ deco : "GKYL_CU_DH "$
 /* Return type and arguments of each kernel family. The interface flux returns the CFL rate of its
    face. */
 tenMomentSignatures : [
-  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    sconcat("const ", tenMomentParType, " *par"), "const double *fluid", "double* GKYL_RESTRICT out"]]],
+  ["vol", ["void", ["const double *dxv", "const struct gkyl_dg_map_vol *map", "const double *fluid",
+    "double* GKYL_RESTRICT out"]]],
   ["flux_surf", ["double", [sconcat("const ", tenMomentParType, " *par"),
-    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
-    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+    "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
+    "const double *fluid_l", "const double *fluid_r", "double* GKYL_RESTRICT flux"]]],
+  ["edge_flux_surf", ["double", [sconcat("const ", tenMomentParType, " *par"),
+    "const double *dx", "const struct gkyl_gr_face_frame *frame", "const struct gkyl_dg_map_face *map",
+    "const struct gkyl_gr_face_frame *frame_ext", "const struct gkyl_dg_map_face *map_ext",
+    "int edge_sign", "int ext_side", "int is_wall", "const double *fluid_skin",
     "double* GKYL_RESTRICT flux"]]],
-  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
+  ["surf", ["double", ["const double *w", "const double *dxv",
     "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
   ["limiter", ["void", ["double limiter_fac", sconcat("const ", tenMomentParType, " *par"),
     "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
@@ -29,6 +33,8 @@ block([fhH, prevCdim],
   printf(fhH, "#pragma once ~%"),
   printf(fhH, "#include <math.h> ~%"),
   printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_map.h> ~%"),
+  printf(fhH, "#include <gkyl_gr_metric_point.h> ~%"),
   printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
   printf(fhH, "#include <gkyl_ten_moment_frame.h> ~%"),
   printf(fhH, "#include <gkyl_util.h> ~%"),
@@ -49,6 +55,7 @@ block([fhH, prevCdim],
     fh : openw(sconcat("~/max-out/", name, ".c")),
     if (fam = "vol") then calcTenMomentVol(fh, name, cdim, basisFun)
     elseif (fam = "flux_surf") then calcTenMomentFluxSurf(dir, fh, name, cdim, basisFun)
+    elseif (fam = "edge_flux_surf") then calcTenMomentEdgeFluxSurf(dir, fh, name, cdim, basisFun)
     elseif (fam = "surf") then calcTenMomentSurf(dir, fh, name, cdim, basisFun)
     elseif (fam = "limiter") then calcTenMomentLimiter(dir, fh, name, cdim, basisFun)
     else error("ms-fluid-ten-moment: unknown kernel family ", fam),

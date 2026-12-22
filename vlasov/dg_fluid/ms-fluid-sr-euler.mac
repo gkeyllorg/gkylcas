@@ -14,27 +14,36 @@ load(stringproc)$
 
 deco : "GKYL_CU_DH "$
 
-/* Return type and arguments of each kernel family. The interface flux returns the CFL rate of
-   its face. */
-srEulerSignatures(ultraRel) := [
-  ["vol", ["void", ["const double *w", "const double *dxv", "const double *jacob_pos",
+/* Return type and arguments of each kernel family. The fluxes of the faces return the CFL rate of
+   their face. The volume terms and the fluxes read the frames and the terms of the map at the
+   nodes (gkyl_dg_metric_records). */
+srEulerSignatures(ultraRel) := block([parArg],
+  parArg : if ultraRel then "const gkyl_sr_ultra_rel_euler_inp *par" else "const gkyl_sr_euler_inp *par",
+  [
+  ["vol", ["void", ["const double *dxv", "const struct gkyl_dg_map_vol *map",
     "const double *prim", "const double *fluid", "double* GKYL_RESTRICT out"]]],
-  ["flux_surf", ["double", [if ultraRel then "const gkyl_sr_ultra_rel_euler_inp *par" else "const gkyl_sr_euler_inp *par",
-    "const double *dx", "const double *jacob_pos_l", "const double *jacob_pos_r",
-    "const struct gkyl_wave_cell_geom *geom", "const double *fluid_l", "const double *fluid_r",
+  ["flux_surf", ["double", [parArg, "const double *dx", "const struct gkyl_gr_face_frame *frame",
+    "const struct gkyl_dg_map_face *map", "const double *fluid_l", "const double *fluid_r",
     "double* GKYL_RESTRICT flux"]]],
-  ["surf", ["double", ["const double *w", "const double *dxv", "const double *jacob_pos",
-    "const double *flux_l", "const double *flux_r", "double* GKYL_RESTRICT out"]]],
+  ["edge_flux_surf", ["double", [parArg, "const double *dx", "const struct gkyl_gr_face_frame *frame",
+    "const struct gkyl_dg_map_face *map", "const struct gkyl_gr_face_frame *frame_ext",
+    "const struct gkyl_dg_map_face *map_ext", "int edge_sign", "int ext_side", "int is_wall",
+    "const double *fluid_skin", "double* GKYL_RESTRICT flux"]]],
+  ["surf", ["double", ["const double *w", "const double *dxv", "const double *flux_l",
+    "const double *flux_r", "double* GKYL_RESTRICT out"]]],
   ["limiter", ["void", ["double limiter_fac",
     if ultraRel then "double gas_gamma" else "const struct sr_euler_eos *eos",
     "const struct gkyl_wave_cell_geom *geom", "double *fluid_l", "double *fluid_c", "double *fluid_r"]]]
-]$
+  ]
+)$
 
 for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
   fhH : openw(sconcat("~/max-out/gkyl_", srEulerPrefix(ultraRel), "_kernels.h")),
   printf(fhH, "#pragma once ~%"),
   printf(fhH, "#include <math.h> ~%"),
   printf(fhH, "#include <gkyl_dg_conf_nodal_kernels.h> ~%"),
+  printf(fhH, "#include <gkyl_dg_map.h> ~%"),
+  printf(fhH, "#include <gkyl_gr_metric_point.h> ~%"),
   printf(fhH, "#include <gkyl_wave_geom.h> ~%"),
   printf(fhH, "#include <gkyl_wv_~a_priv.h> ~%", srEulerPrefix(ultraRel)),
   printf(fhH, "#include <gkyl_util.h> ~%"),
@@ -80,6 +89,7 @@ for ultraRel in [false, true] do block([fhH, sigs, prevCdim, k],
     fh : openw(sconcat("~/max-out/", name, ".c")),
     if (fam = "vol") then calcSrEulerVol(fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "flux_surf") then calcSrEulerFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel)
+    elseif (fam = "edge_flux_surf") then calcSrEulerEdgeFluxSurf(dir, fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "surf") then calcSrEulerSurf(dir, fh, name, cdim, basisFun, isUltraRel)
     elseif (fam = "limiter") then calcSrEulerLimiter(dir, fh, name, cdim, basisFun, polyOrder, isUltraRel)
     else error("ms-fluid-sr-euler: unknown kernel family ", fam),

@@ -38,7 +38,7 @@
      index down in the basis of the chart). A copy takes the face opposite to the edge.
 
    The surface increments of a cell from the stored fluxes are those of the special relativistic
-   kernels (sr_euler_surf, sr_ultra_rel_euler_surf) with a unit Jacobian of the position map. */
+   kernels (sr_euler_surf, sr_ultra_rel_euler_surf). */
 
 load("vlasov/dg_fluid/fluid-sr-euler.mac")$
 load("core/nodal_operations/nodal_functions.mac")$

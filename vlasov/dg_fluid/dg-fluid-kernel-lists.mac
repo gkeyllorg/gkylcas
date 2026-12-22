@@ -92,8 +92,9 @@ fluidLimiterPointKernels() := fluidCellKernels([["vertices", "fluid_limiter_vert
 fluidIntegratedKernels() := fluidCellKernels([["integrated", "fluid_vars_integrated"]], false)$
 
 /* Special relativistic Euler, Serendipity p = 1 in 1x to 3x: per configuration
-   space the volume term, then per direction the interface flux, the surface
-   increments and the characteristic slope limiter. Name heads:
+   space the volume term, then per direction the interface flux, the flux of a
+   face of an edge with an exterior state, the surface increments and the
+   characteristic slope limiter. Name heads:
    sr_[ultra_rel_]euler_<x> and fluid_vars_sr_[ultra_rel_]<x>. */
 srEulerHead(x, ultraRel) := sconcat("sr_", if ultraRel then "ultra_rel_" else "", "euler_", x)$
 srFluidVarsHead(x, ultraRel) := sconcat("fluid_vars_sr_", if ultraRel then "ultra_rel_" else "", x)$
@@ -104,6 +105,7 @@ srEulerKernels(ultraRel) := block([out, c, cs, dir],
     out : endcons(fluidRecord("vol", srEulerHead("vol", ultraRel), 0, cs, ultraRel), out),
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", srEulerHead("flux_surf", ultraRel), dir, cs, ultraRel), out),
+      out : endcons(fluidRecord("edge_flux_surf", srEulerHead("edge_flux_surf", ultraRel), dir, cs, ultraRel), out),
       out : endcons(fluidRecord("surf", srEulerHead("surf", ultraRel), dir, cs, ultraRel), out),
       out : endcons(fluidRecord("limiter", srFluidVarsHead("limiter", ultraRel), dir, cs, ultraRel), out)
     )
@@ -148,9 +150,10 @@ grMhdKernels() := block([out, c, cs, dir],
   out
 )$
 
-/* Ideal MHD (fluid-mhd.mac): <kind>_vol, <kind>_flux_surf and fluid_vars_<kind>_limiter, kind =
-   "mhd" (Newtonian) or "sr_mhd" (special relativistic), and mhd_surf, the surface increments of
-   both; the last entry of a record is the kind. */
+/* Ideal MHD (fluid-mhd.mac): <kind>_vol, <kind>_flux_surf, <kind>_edge_flux_surf (the flux of a
+   face of a copy or reflecting edge) and fluid_vars_<kind>_limiter, kind = "mhd" (Newtonian) or
+   "sr_mhd" (special relativistic), and mhd_surf, the surface increments of both; the last entry
+   of a record is the kind. */
 mhdKernels(kind) := block([out, c, cs, dir],
   out : [],
   for c : 1 thru 3 do (
@@ -158,6 +161,7 @@ mhdKernels(kind) := block([out, c, cs, dir],
     out : endcons(fluidRecord("vol", sconcat(kind, "_vol"), 0, cs, kind), out),
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", sconcat(kind, "_flux_surf"), dir, cs, kind), out),
+      out : endcons(fluidRecord("edge_flux_surf", sconcat(kind, "_edge_flux_surf"), dir, cs, kind), out),
       /* The surface increments depend only on the layout of the state: mhd_surf serves both. */
       if kind = "mhd" then
         out : endcons(fluidRecord("surf", sconcat(kind, "_surf"), dir, cs, kind), out),
@@ -177,6 +181,7 @@ tenMomentKernels() := block([out, c, cs, dir],
     out : endcons(fluidRecord("vol", "ten_moment_vol", 0, cs, false), out),
     for dir : 1 thru c do (
       out : endcons(fluidRecord("flux_surf", "ten_moment_flux_surf", dir, cs, false), out),
+      out : endcons(fluidRecord("edge_flux_surf", "ten_moment_edge_flux_surf", dir, cs, false), out),
       out : endcons(fluidRecord("surf", "ten_moment_surf", dir, cs, false), out),
       out : endcons(fluidRecord("limiter", "fluid_vars_ten_moment_limiter", dir, cs, false), out)
     )

@@ -34,8 +34,8 @@
      and the exterior state, the trace of the boundary cell at the same node of its face on the side
      ext_side, taken to the frame of the node with the legs of frame_ext.
 
-   The surface increments of a cell from the stored fluxes are those of the MHD kernels (mhd_surf)
-   with a unit Jacobian of the position map. */
+   The surface increments of a cell from the stored fluxes are those of the MHD kernels
+   (mhd_surf). */
 
 load("vlasov/dg_fluid/fluid-gr-euler.mac")$
 load("vlasov/dg_fluid/fluid-mhd.mac")$
