@@ -262,8 +262,8 @@ buildGKVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) :=
 )$
 
 addAparGKEMVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by) := block(
-  [pdim,varsC,bC,varsP,bP,vSub,numC,numP,varLabel,d,rdx2vec,rdv2vec,allVarLabelsC,
-   bmagBasis,b_1_e,b_2_e,b_3_e,jacobTotInv_e,vmap_e,hamil_e,dir,dirLabel,gradpsi, dpsidvpar,
+  [pdim,varsC,bC,varsP,bP,vSub,numC,numP,varLabel,d,rdx2vec,rdv2vec,
+   bmagBasis,vmap_e,hamil_e,dir,dirLabel,gradpsi, dpsidvpar,
    alpha_e,alpha_c,alphaLabel,alphaNoZero_c,volTerm_c, alphaJf_e, Jf_e, 
    replaceListHamil, replaceListVpar,isqlist,mvpar_e,mvparsq_e, xidx, yidx, zidx, vidx,
    replaceList,dvparSimp,phi_e,bmag_e,B3overB_e,bioverJB_1_e,bioverJB_2_e,bioverJB_3_e,bioverJB_vec,
@@ -282,18 +282,16 @@ addAparGKEMVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by
 
   print("Working on ", funcNm),
   printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *vmap, const double *vmapSq,
-    const double q_, const double m_, const double *bmag, const double *jacobtot_inv, const double *dualcurlbhatoverB, const double *bioverJB,
-    const double *b_i, const double *phi, const double *apar, const double *fin, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+    const double q_, const double m_, const double *bmag, const double *dualcurlbhatoverB, const double *bioverJB,
+    const double *phi, const double *apar, const double *fin, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]: cell-center.~%"),
   printf(fh, "  // dxv[NDIM]: cell length.~%"),
   printf(fh, "  // vmap: velocity space mapping.~%"),
   printf(fh, "  // vmapSq: velocity space mapping squared.~%"),
   printf(fh, "  // q_,m_: species charge and mass.~%"),
   printf(fh, "  // bmag: magnetic field amplitude.~%"),
-  printf(fh, "  // jacobtot_inv: reciprocal of the conf-space jacobian time the guiding center coordinate Jacobian.~%"),
   printf(fh, "  // dualcurlbhatoverB: dual curl of bhat over B.~%"),
   printf(fh, "  // bioverJB: b_i over J times B.~%"),
-  printf(fh, "  // b_i: covariant components of the field aligned unit vector.~%"),
   printf(fh, "  // apar: parallel component of magnetic vector potential.~%"),
   printf(fh, "  // phi: electrostatic potential .~%"),
   printf(fh, "  // fin: Distribution function.~%"),
@@ -325,13 +323,7 @@ addAparGKEMVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by
     zidx : 1, vidx : 2
   ),
 
-  /* Create pointers to the components of b_i. */
-  allVarLabelsC : ["x","y","z"],
-  for d : 1 thru 3 do (
-    printf(fh, "  const double *b_~a = &b_i[~a];~%", d, numC*(d-1))
-  ),
-  printf(fh, "~%"),
-
+  /* Create pointers to the components of bioverJB. */
   for d : 1 thru 3 do (
     printf(fh, "  const double *bioverJB_~a = &bioverJB[~a]; ~%", d, numC*(d-1))
   ),
@@ -355,11 +347,6 @@ addAparGKEMVolKernel(fh, funcNm, cdim, vdim, basisFun, polyOrder, varsInB, no_by
   bioverJB_1_e : doExpand1(bioverJB_1, bmagBasis),
   bioverJB_2_e : doExpand1(bioverJB_2, bmagBasis),
   bioverJB_3_e : doExpand1(bioverJB_3, bmagBasis),
-  b_1_e : doExpand1(b_x, bmagBasis),
-  b_2_e : doExpand1(b_y, bmagBasis),
-  if (no_by or cdim = 1) then (b_2_e : 0),
-  b_3_e : doExpand1(b_z, bmagBasis),
-  jacobTotInv_e : doExpand1(jacobtot_inv, bmagBasis),
 
   if cdim = 3 then (
     dualcurlbhatoverB_vec : [dualcurlbhatoverB_1_e, dualcurlbhatoverB_2_e, dualcurlbhatoverB_3_e],
