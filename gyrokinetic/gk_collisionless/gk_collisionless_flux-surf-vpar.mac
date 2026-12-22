@@ -169,10 +169,10 @@ gkFluxVparWriteAlpha(fh, alphaCvar, cdim, no_by, useES, dH_dz_nodes, mvpar_j1, u
       if useApar then (
         /* EM - A * ∇ x b . ∇H dψ/dvpar*/
         printf(fh, "  ~a += -1.0/m_/bmag_quad * (~a)*dualcurlbhat_quad[~a]; ~%", alphaCvar, apargradH_nodes[1][j1index], 0),
-        printf(fh, "  ~a += -1.0/m_/bmag_quad * (~a)*dualcurlbhat_quad[~a]; ~%", alphaCvar, apargradH_nodes[2][j1index], 2),
+        printf(fh, "  ~a += -1.0/m_/bmag_quad * (~a)*dualcurlbhat_quad[~a]; ~%", alphaCvar, apargradH_nodes[3][j1index], 2),
         /* EM - ∇H x ∇A . b dψ/dvpar */
-        /* Only b_2 term is non zero in 2x2v */
-        printf(fh, "  ~a += -bioverJB_quad[~a]/m_ *(~a); ~%", alphaCvar, 2, gradHxgradA_nodes[2][j1index])
+        /* Only the y component of ∇H x ∇A is nonzero in 2x2v. */
+        printf(fh, "  ~a += -bioverJB_quad[~a]/m_ *(~a); ~%", alphaCvar, 1, gradHxgradA_nodes[2][j1index])
       )
     )
     /* The 1x curvature contributions (ES and Apar) are disabled to match the
