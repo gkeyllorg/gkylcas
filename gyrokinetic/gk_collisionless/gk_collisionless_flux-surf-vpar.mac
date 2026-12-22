@@ -3,6 +3,7 @@ load("util_maxima/out-scripts.mac")$
 load(stringproc)$
 load("scifac")$
 load("gyrokinetic/utilities_gyrokinetic.mac")$
+load("core/nodal_operations/nodal_functions.mac")$
 fpprec : 24$
 
 gkFluxVparWriteProj(fh, in_e, cvarName, varsP, bP) := block(
