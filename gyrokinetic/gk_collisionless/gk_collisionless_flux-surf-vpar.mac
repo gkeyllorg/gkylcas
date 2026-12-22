@@ -5,6 +5,21 @@ load("scifac")$
 load("gyrokinetic/utilities_gyrokinetic.mac")$
 fpprec : 24$
 
+gkFluxVparWriteProj(fh, in_e, cvarName, varsP, bP) := block(
+  [in_c,cvar,replaceList,inNoZero_c],
+  /* Project in_e onto the phase-space basis, write its coefficients to the C array
+     cvarName, and return its expansion in terms of the nonzero elements of that array. */
+  in_c : calcInnerProdList(varsP, 1, bP, in_e),
+  replaceList : [wvpar^2=wvparSq, rdvpar2^2=rdvpar2Sq, rdx2^2=rdx2Sq, m_^2=mSq, q_^2=qSq],
+  cvar : eval_string(cvarName),
+  printf(fh, "  double ~a[~a] = {0.}; ~%", cvarName, length(bP)),
+  writeCExprsNoExpand1(cvar, gcfac(float(expand(subst(replaceList, in_c))))),
+  inNoZero_c : makelistNoZeros1(in_c, cvar),
+  printf(fh, "~%"),
+  flush_output(fh),
+  return(doExpand(inNoZero_c,bP))
+)$
+
 buildGKFluxVparKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no_by, edge, scheme) := block(
   [pDim,varsC,bC,varsP,bP,vSub,numC,numP,surfVar,varLabel,dirLabel,surfIntVars,surf_cvars,surf_vvars,
    surfIntVarsC,bSurfC,surfNodes,nodeVars,bSurf,basisNodal,configNodes,numSurfNodes,numConfigNodes,
@@ -13,7 +28,7 @@ buildGKFluxVparKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no_b
    hamilCvar,hamilNoZero_c,JfL_e,JfR_e,JfL_c,JfR_c,JfL_nodes,JfR_nodes,vmap_prime_nodes,vpardim,
    dH_dz_nodes,i,i0index,i1index,j,j0index,j1index,pOrderCFL,vprimeStr,apar_e,apar_nodes,dA_dx_nodes,k,
    apardot_e,apardot_nodes,mvpar_j1,dH_dx_e,dH_dy_e,dH_dz_e,dA_dx_e,dA_dy_e,dA_dz_e,
-   gradHxgradA_nodes, apargradH_nodes
+   gradHxgradA_nodes, apargradH_nodes, gradHxgradA_e, apargradH_e
   ],
 
   kill(varsC,varsP,bC,bP),
@@ -200,6 +215,26 @@ buildGKFluxVparKernel(surfDir, fh, funcNm, cdim, vdim, basisFun, polyOrder, no_b
   apargradH_nodes : makelist(0, i, 1, cdim),
   for i : 1 thru cdim do (
      apargradH_nodes[i] : float(evAtNodes(apar_e*diff(hamil_e*rdx2vec[i],varsP[i]),surfNodes,surfIntVars))
+  ),
+
+  /* With a toroidal field in 2x and 3x these products are first projected onto the
+     phase-space basis (their coefficients are written to the C arrays gradHxgradA_k
+     and apargradH_k, k=1,2,3), and the projection is evaluated at the nodes. */
+  if (cdim > 1) and (not no_by) then (
+    gradHxgradA_e : [dH_dy_e*dA_dz_e - dH_dz_e*dA_dy_e,
+                     dH_dz_e*dA_dx_e - dH_dx_e*dA_dz_e,
+                     dH_dx_e*dA_dy_e - dH_dy_e*dA_dx_e],
+    for k : 1 thru 3 do (
+      gradHxgradA_e[k] : gkFluxVparWriteProj(fh, gradHxgradA_e[k], sconcat("gradHxgradA_",k), varsP, bP)
+    ),
+    gradHxgradA_nodes : makelist(float(evAtNodes(gradHxgradA_e[k],surfNodes,surfIntVars)), k, 1, 3),
+
+    /* Note: these have 3 components (the y component is zero in 2x). */
+    apargradH_e : [apar_e*dH_dx_e, apar_e*dH_dy_e, apar_e*dH_dz_e],
+    for k : 1 thru 3 do (
+      apargradH_e[k] : gkFluxVparWriteProj(fh, apargradH_e[k], sconcat("apargradH_",k), varsP, bP)
+    ),
+    apargradH_nodes : makelist(float(evAtNodes(apargradH_e[k],surfNodes,surfIntVars)), k, 1, 3)
   ),
   
   /* Now calculate alpha at all quadrature nodes */
