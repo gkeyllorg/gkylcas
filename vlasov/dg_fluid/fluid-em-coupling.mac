@@ -202,154 +202,6 @@ calcFluidEMCoupling(fh, funcNm, cdim) := block([NC, NN],
   printf(fh, "} ~%")
 )$
 
-/* ---- Collisions with static species ----------------------------------------------------
-   A species s that collides with static species n (fixed flows u_n and temperatures T_n) through
-   the Greene closure with the exchange coefficients K_sn has, besides the forces above,
-     dM_s/dt = ... - nu_s M_s + V_s,       nu_s = sum_n K_sn/rho_s,   V_s = sum_n K_sn u_n,
-     de_s/dt = -lam_s e_s + C_s + P_s,     e_s = (3/2) n_s T_s the internal energy,
-     lam_s = sum_n 2 K_sn/((m_s + m_n) n_s),   C_s = sum_n 3 K_sn T_n/(m_s + m_n),
-     P_s = sum_n K_sn m_n/(m_s + m_n) |u_s - u_n|^2   (its share of the frictional heating),
-   with the coefficients of the state at the start of the step. As for the resistive layer, the
-   friction is integrated exactly with the other forces S held at their time-centred values:
-   with x = nu_s dt and (g, phi, phi2) the layer coefficients at x, the time average of the
-   momentum over the step and its value at the end are
-     Mbar_s = phi M_s^n + dt phi2 (S + V_s),   M_s^{n+1} = (phi/phi2) Mbar_s - (phi^2/phi2 - g) M_s^n,
-   so the momentum equation of the solve keeps its form with h_s = dt phi2 (q_s/m_s) and
-   R0_s = phi M_s^n + dt phi2 (rho_s a_s + V_s), and Ampere's law takes the time-averaged current. The
-   friction damps by exp(-x) for any x (no sign change), its balance with the forces
-   (nu_s M_s = S + V_s, the Pedersen and Hall mobilities) is a steady state of the step for any dt,
-   and at x = 0 the step is the implicit midpoint rule above.
-
-   Energy. The flow follows u(t) = ubar + (u^n - u_inf)(exp(-nu t) - phi) with
-   u^n - ubar = (u^n - u_inf) x phi2, so the time average of |u - u_n|^2 is
-   |ubar - u_n|^2 + psi(x) |u^n - ubar|^2 with psi = (phi(2x) - phi(x)^2)/(x phi2)^2 (1/3 at x = 0, the
-   straight path; 1/(2x) for large x). With P_s at this average the internal energy is integrated
-   exactly: with xl = lam_s dt and (gl, phil, phil2) the coefficients at xl,
-     e^{n+1} - e^n = phil (dt (C_s + Pbar_s) - xl e^n),   ebar = phil e^n + dt phil2 (C_s + Pbar_s),
-   which keeps e > 0 and has the steady state lam_s e = C_s + P_s for any dt. The fluid energy
-   gains this and the change of |M|^2/(2 rho). The sum over the static species is taken about the
-   centre u_c = sum_n W_n u_n/W_0, W_n = K_sn m_n/(m_s + m_n), W_0 = sum_n W_n:
-     Pbar_s = W_0 (|ubar - u_c|^2 + psi |u^n - ubar|^2) + sum_n W_n |u_n - u_c|^2
-   (no difference of large terms where the species drifts with the static ones).
-
-   The kernel reads, for each species and node, the 11 values
-     [nu_s, V_s (3), lam_s, C_s, W_0, u_c (3), sum_n W_n |u_n - u_c|^2]
-   (zeros for a species without static partners) and writes the 5 time averages
-     [ubar (3), psi |u^n - ubar|^2, ebar]
-   from which the momentum and energy a species exchanged with each static species follow (the
-   Greene exchange at the averages; gkyl_fluid_coll_static). */
-
-/* Argument list of the kernel of a cell with collisions with static species. */
-fluidEMCouplingFricSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_fric_", cdim, "x_ser_p1(int num_species, const double qbym[GKYL_MAX_SPECIES],
-  const bool has_energy[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt,
-  const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
-  const double *curl_current, const double *sigma, const double *jacob, const double *jacob_em,
-  const double *fric[GKYL_MAX_SPECIES], double* GKYL_RESTRICT fric_avg[GKYL_MAX_SPECIES],
-  double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double* GKYL_RESTRICT em)")$
-
-/* Kernel of a cell with collisions with static species: nodal values, node solve, nodal-to-modal
-   transform. */
-calcFluidEMCouplingFric(fh, funcName, cdim) := block([sNC, sCD, emit],
-  sNC : string(2^cdim),
-  sCD : string(cdim),
-  emit(line) := printf(fh, "~a ~%", ssubst(sNC, "@NC@", ssubst(sNC, "@NN@", ssubst(sCD, "@CDIM@", line)))),
-  printf(fh, "#include <gkyl_fluid_em_coupling_kernels.h> ~%"),
-  printf(fh, "~a ~%", fluidEMCouplingFricSignature(cdim)),
-  emit("{"),
-  emit("  // num_species:       number of species (momentum equations)."),
-  emit("  // qbym:              charge/mass ratio of each species."),
-  emit("  // has_energy:        whether the state of each species carries an energy (Euler; not isothermal Euler)."),
-  emit("  // epsilon0:          permittivity of free space."),
-  emit("  // is_field_static:   true if the self-consistent electric field takes no fluid current."),
-  emit("  // dt:                time step."),
-  emit("  // app_accel:         applied accelerations [ax, ay, az] per species."),
-  emit("  // ext_em:            external fields [Ex, Ey, Ez, Bx, By, Bz] at each of the @NN@ nodes (node n: ext_em[6*n + c])."),
-  emit("  // app_current:       applied current [Jx, Jy, Jz] at each of the @NN@ nodes (node n: app_current[3*n + c])."),
-  emit("  // curl_current:      expansions of the other known currents of the step [Jx, Jy, Jz] (the effective"),
-  emit("  //                    current of the curl of B and the currents of species outside the solve)."),
-  emit("  // sigma:             resistive layer, the damping rate of E at the @NN@ nodes (NULL: none)."),
-  emit("  // jacob:             Jacobian of the grid at the @NN@ nodes, carried by the fluid states (NULL: 1)."),
-  emit("  // jacob_em:          Jacobian of the grid at the @NN@ nodes, carried by em and curl_current (NULL: 1)."),
-  emit("  // fric:              collisions of each species with static species at the @NN@ nodes (node n:"),
-  emit("  //                    fric[s][11*n + c]), [nu, V (3), lam, C, W_0, u_c (3), sum_n W_n |u_n - u_c|^2]; zeros"),
-  emit("  //                    for a species without static partners (see fluid_em_coupling_fric_node_step)."),
-  emit("  // fric_avg:          output, the time averages of each species over the step at the @NN@ nodes (node n:"),
-  emit("  //                    fric_avg[s][5*n + c]), [ubar (3), psi |u^n - ubar|^2, ebar]."),
-  emit("  // fluid:             fluid state [rho, rho ux, rho uy, rho uz, E] per species: old time in, new time out"),
-  emit("  //                    (M^{n+1} = (phi_s/phi2_s) Mbar - (phi_s^2/phi2_s - g_s) M^n; E, where the state has"),
-  emit("  //                    one, gains the change of the bulk kinetic energy |M|^2/(2 rho) and that of the"),
-  emit("  //                    internal energy by the collisions, node by node; rho is unchanged)."),
-  emit("  // em:                [Ex, Ey, Ez, Bx, By, Bz]: E at the old time in, new time out"),
-  emit("  //                    (E^{n+1} = (phi/phi2) Ebar - (phi^2/phi2 - g2) E^n, 2 Ebar - E^n without a layer)."),
-  emit("  double Eq[3][@NN@], Bq[3][@NN@], Jq[3][@NN@];"),
-  emit("  double rhoq[GKYL_MAX_SPECIES][@NN@], Mq[GKYL_MAX_SPECIES][3][@NN@], aq[GKYL_MAX_SPECIES][3][@NN@];"),
-  emit("  double enq[GKYL_MAX_SPECIES][@NN@];"),
-  emit("  for (int c = 0; c < 3; ++c) {"),
-  emit("    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&em[c*@NC@], Eq[c]);"),
-  emit("    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&em[(3 + c)*@NC@], Bq[c]);"),
-  emit("    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&curl_current[c*@NC@], Jq[c]);"),
-  emit("  }"),
-  emit("  for (int s = 0; s < num_species; ++s) {"),
-  emit("    fluid_em_coupling_@CDIM@x_ser_p1_nodal(fluid[s], rhoq[s]);"),
-  emit("    for (int c = 0; c < 3; ++c) {"),
-  emit("      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&fluid[s][(1 + c)*@NC@], Mq[s][c]);"),
-  emit("      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&app_accel[s][c*@NC@], aq[s][c]);"),
-  emit("    }"),
-  emit("    if (has_energy[s]) fluid_em_coupling_@CDIM@x_ser_p1_nodal(&fluid[s][4*@NC@], enq[s]);"),
-  emit("    else for (int n = 0; n < @NN@; ++n) enq[s][n] = 0.0;"),
-  emit("  }"),
-  emit("  // the solve of each node"),
-  emit("  for (int n = 0; n < @NN@; ++n) {"),
-  emit("    double g2, phi, phi2;"),
-  emit("    fluid_em_coupling_layer_coeffs((sigma ? sigma[n] : 0.0)*dt, &g2, &phi, &phi2);"),
-  emit("    // the states of the grid carry the Jacobian at the node; the solve takes the physical values"),
-  emit("    const double jac = jacob ? jacob[n] : 1.0, rjac = 1.0/jac;"),
-  emit("    const double jac_em = jacob_em ? jacob_em[n] : 1.0, rjac_em = 1.0/jac_em;"),
-  emit("    double rho_n[GKYL_MAX_SPECIES], M_n[3*GKYL_MAX_SPECIES], M_old[3*GKYL_MAX_SPECIES], a_n[3*GKYL_MAX_SPECIES];"),
-  emit("    double eint_n[GKYL_MAX_SPECIES], deint_n[GKYL_MAX_SPECIES], avg_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_NUM_FRIC_AVG];"),
-  emit("    const double *fric_n[GKYL_MAX_SPECIES];"),
-  emit("    double E_n[3] = {rjac_em*Eq[0][n], rjac_em*Eq[1][n], rjac_em*Eq[2][n]};"),
-  emit("    // the functions given at the nodes enter as they are (no projection)"),
-  emit("    const double *ext_n = &ext_em[6*n], *app_n = &app_current[3*n];"),
-  emit("    const double extE_n[3] = {ext_n[0], ext_n[1], ext_n[2]};"),
-  emit("    const double B_n[3] = {rjac_em*Bq[0][n] + ext_n[3], rjac_em*Bq[1][n] + ext_n[4], rjac_em*Bq[2][n] + ext_n[5]};"),
-  emit("    const double J_n[3] = {rjac_em*Jq[0][n] + app_n[0], rjac_em*Jq[1][n] + app_n[1], rjac_em*Jq[2][n] + app_n[2]};"),
-  emit("    for (int s = 0; s < num_species; ++s) {"),
-  emit("      // rho > 0 at the nodes: the vertex positivity limiter acts on every state that enters the solve"),
-  emit("      rho_n[s] = rjac*rhoq[s][n];"),
-  emit("      double m2 = 0.0;"),
-  emit("      for (int c = 0; c < 3; ++c) {"),
-  emit("        M_n[3*s + c] = rjac*Mq[s][c][n];"),
-  emit("        M_old[3*s + c] = M_n[3*s + c];"),
-  emit("        a_n[3*s + c] = aq[s][c][n];"),
-  emit("        m2 += M_n[3*s + c]*M_n[3*s + c];"),
-  emit("      }"),
-  emit("      eint_n[s] = rjac*enq[s][n] - 0.5*m2*(1.0/rho_n[s]);"),
-  emit("      fric_n[s] = &fric[s][FLUID_EM_COUPLING_NUM_FRIC*n];"),
-  emit("    }"),
-  emit("    fluid_em_coupling_fric_node_step(num_species, qbym, epsilon0, is_field_static, dt, g2, phi, phi2,"),
-  emit("      rho_n, a_n, fric_n, extE_n, B_n, J_n, M_n, E_n, eint_n, deint_n, avg_n);"),
-  emit("    for (int c = 0; c < 3; ++c) Eq[c][n] = jac_em*E_n[c];"),
-  emit("    for (int s = 0; s < num_species; ++s) {"),
-  emit("      double *avg = &fric_avg[s][FLUID_EM_COUPLING_NUM_FRIC_AVG*n];"),
-  emit("      // change of |M|^2 (as a product: no difference of squares)"),
-  emit("      double dm2 = 0.0;"),
-  emit("      for (int c = 0; c < 3; ++c) {"),
-  emit("        dm2 += (M_n[3*s + c] - M_old[3*s + c])*(M_n[3*s + c] + M_old[3*s + c]);"),
-  emit("        Mq[s][c][n] = jac*M_n[3*s + c];"),
-  emit("      }"),
-  emit("      for (int c = 0; c < FLUID_EM_COUPLING_NUM_FRIC_AVG; ++c) avg[c] = avg_n[s][c];"),
-  emit("      enq[s][n] += jac*(0.5*dm2*(1.0/rho_n[s]) + deint_n[s]);"),
-  emit("    }"),
-  emit("  }"),
-  emit("  for (int c = 0; c < 3; ++c) fluid_em_coupling_@CDIM@x_ser_p1_modal(Eq[c], &em[c*@NC@]);"),
-  emit("  for (int s = 0; s < num_species; ++s) {"),
-  emit("    for (int c = 0; c < 3; ++c) fluid_em_coupling_@CDIM@x_ser_p1_modal(Mq[s][c], &fluid[s][(1 + c)*@NC@]);"),
-  emit("    if (has_energy[s]) fluid_em_coupling_@CDIM@x_ser_p1_modal(enq[s], &fluid[s][4*@NC@]);"),
-  emit("  }"),
-  emit("}")
-)$
-
 /* ---- Special relativistic species ------------------------------------------------------
    With D fixed the source step of a relativistic species (the DG SR Euler fluid, state
    [D, S, tau]) keeps its entropy, so its energy per unit D is a function en(sig) of
@@ -460,20 +312,23 @@ calcFluidEMCouplingSr(fh, funcName, cdim) := block([sNC, sCD, emit],
    With collisions among the species (and with static ones) the solve of a node is
    fluid_em_coupling_coll_node_solve (moments/zero/gkyl_fluid_em_coupling_coll_node.h), the point
    solve the finite-volume sources share: the friction of each relative motion of the species is
-   theta-implicit with the share of the force of the transport step that balances it, the heat of
+   theta-implicit with the force of the transport step as a known force, the heat of
    theta goes to the two groups of the motion, and the exchange of internal energy is integrated
-   with the time averages of the flows. The kernels of a cell (fluid_em_coupling_coll_<c>x_ser_p1)
-   take the force of the transport step and return the share the transport step takes back.
+   with the time averages of the flows. It runs in the source step of the split only.
 
    The staggered split of the DG fluid-EM coupling (vlasov_update_op_split.c) needs two more
    operations at the nodes:
-   - the source step of the split (fluid_em_coupling_step_<c>x_ser_p1,
-     fluid_em_coupling_sr_coll_step_<c>x_ser_p1): from the midpoint of the transport step before,
+   - the source step of the split, one kernel for each family of solves, which the updater
+     chooses at its creation (fluid_em_coupling_step_<c>x_ser_p1: Newtonian species without
+     collisions; fluid_em_coupling_coll_step_<c>x_ser_p1: with collisions among them or with static
+     species; fluid_em_coupling_sr_step_<c>x_ser_p1: relativistic species;
+     fluid_em_coupling_sr_coll_step_<c>x_ser_p1: with collisions among them): from the midpoint of the transport step before,
      dt_old (0 at the start of a run), to that of the step after, dt_new, the momenta give back the
      offset of the step before, the solve over (dt_old + dt_new)/2 takes all of the force of the
      transport step, and the momenta take the offset of the step after
-     (fluid_em_coupling_coll_node_split_step, fluid_em_coupling_sr_node_split_step,
-     fluid_em_coupling_sr_coll_node_split_step). The density is unchanged.
+     (fluid_em_coupling_node_split_step, fluid_em_coupling_coll_node_split_step,
+     fluid_em_coupling_sr_node_split_step, fluid_em_coupling_sr_coll_node_split_step). The density
+     is unchanged.
    - the blend (fluid_em_coupling_blend_<c>x_ser_p1) of the states before and after a source step,
      X_w = (1 - w) X_old + w X with (1 - w) e_old + w e of the internal energies e, not of the total
      energies, which differ by w (1 - w) |M - M_old|^2/(2 rho), for 0 <= w <= 1: w = 1/2 gives the
@@ -490,25 +345,33 @@ writeFluidEMCouplingLines(fh, cdim, lines) := block([sNC, sCD, line],
     printf(fh, "~a ~%", ssubst(sNC, "@NC@", ssubst(sNC, "@NN@", ssubst(sCD, "@CDIM@", line))))
 )$
 
-/* Argument list of the kernel of a cell with collisions among the species. */
-fluidEMCouplingCollSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_coll_", cdim, "x_ser_p1(int num_species, const double mass[GKYL_MAX_SPECIES],
-  const double *cv, const double qbym[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt, double dt_share,
+/* Argument lists of the kernels of the source step of the split of a cell, one for each family of
+   solves: Newtonian species without collisions, Newtonian species with collisions (among the
+   species or with static ones), and relativistic species without collisions (the step with
+   collisions among relativistic species: fluidEMCouplingSrCollStepSignature). */
+fluidEMCouplingStepSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_step_", cdim, "x_ser_p1(int num_species, const double qbym[GKYL_MAX_SPECIES],
+  const bool has_energy[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt_old, double dt_new,
+  const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
+  const double *curl_current, const double *sigma, const double *jacob, const double *jacob_em,
+  const double *const *force, double *rep, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double* GKYL_RESTRICT em)")$
+
+fluidEMCouplingCollStepSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_coll_step_", cdim, "x_ser_p1(int num_species, const double *mass,
+  const double *cv, const double qbym[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES],
+  double epsilon0, bool is_field_static, double dt_old, double dt_new, bool is_sync,
   const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
   const double *curl_current, const double *sigma, const double *jacob, const double *jacob_em,
   int num_pairs, const int (*pair)[2], const double *const *coef, const double *const *fric,
-  const double *const *force, double *const *avg, double *const *share,
-  double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double* GKYL_RESTRICT em)")$
+  const double *const *force, const double *const *share_old, double *const *avg, double *const *proj,
+  double *rep, double *wshare, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double* GKYL_RESTRICT em)")$
 
-/* Argument list of the kernel of the source step of the split of a cell. */
-fluidEMCouplingStepSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_step_", cdim, "x_ser_p1(int num_species, const double *mass,
-  const double *cv, const double qbym[GKYL_MAX_SPECIES], const bool has_energy[GKYL_MAX_SPECIES], const bool is_sr[GKYL_MAX_SPECIES],
+fluidEMCouplingSrStepSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_sr_step_", cdim, "x_ser_p1(int num_species, const double qbym[GKYL_MAX_SPECIES],
+  const bool has_energy[GKYL_MAX_SPECIES], const bool is_sr[GKYL_MAX_SPECIES],
   const struct sr_euler_eos sr_eos[GKYL_MAX_SPECIES], double epsilon0, bool is_field_static, double dt_old,
-  double dt_new, bool is_sync, const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em,
-  const double *app_current, const double *curl_current, const double *sigma, const double *jacob,
-  const double *jacob_em, int num_pairs, const int (*pair)[2], const double *const *coef,
-  const double *const *fric, const double *const *force, const double *const *share_old,
-  double *const *avg, double *const *proj, double *rep, double *wshare,
-  double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES], double* GKYL_RESTRICT em)")$
+  double dt_new, const double *app_accel[GKYL_MAX_SPECIES], const double *ext_em, const double *app_current,
+  const double *curl_current, const double *sigma, const double *jacob, const double *jacob_em,
+  const double *const *force, double *rep, double* GKYL_RESTRICT fluid[GKYL_MAX_SPECIES],
+  double* GKYL_RESTRICT em)")$
 
 /* Argument list of the kernel of the blend of a cell. */
 fluidEMCouplingBlendSignature(cdim) := sconcat("GKYL_CU_DH void fluid_em_coupling_blend_", cdim, "x_ser_p1(int num_species, const int ncomp[GKYL_MAX_SPECIES],
@@ -549,10 +412,10 @@ fluidEMCouplingStepArgDoc : append(rest(fluidEMCouplingSolveArgDoc, -(length(flu
 
 /* Arguments of the source step of the split besides those of the solve. */
 fluidEMCouplingStepOutDoc : [
-  "  // share_old:         the share of the force the transport step before took back, its work per unit",
-  "  //                    time at the flows of its stages and the share of its second stage less that of",
-  "  //                    its first, expansions [Px, Py, Pz, W, Dx, Dy, Dz] times the Jacobian of the grid",
-  "  //                    (FLUID_EM_COUPLING_COLL_NUM_SPLIT; NULL, or NULL for a species: none).",
+  "  // share_old:         the share of the force the transport step before took back and its work per",
+  "  //                    unit time at the flows of its stages, expansions [Px, Py, Pz, W] times the",
+  "  //                    Jacobian of the grid (FLUID_EM_COUPLING_COLL_NUM_SPLIT; NULL, or NULL for a",
+  "  //                    species: none).",
   "  // proj:              output, the projector of the share of the force of the transport step after at",
   "  //                    the @NN@ nodes: proj[s][num_species*n + r] the weight of the force of species r in the",
   "  //                    share of species s at node n, which that step takes back stage by stage (not written",
@@ -564,192 +427,181 @@ fluidEMCouplingStepOutDoc : [
   "  //                    over the species, the expansion times the Jacobian of the grid (NULL: not",
   "  //                    written)."]$
 
-/* Kernel of a cell with collisions among the species: nodal values, node solve, nodal-to-modal
-   transform. */
-calcFluidEMCouplingColl(fh, funcName, cdim) := block([],
-  printf(fh, "#include <gkyl_fluid_em_coupling_coll_kernels.h> ~%"),
-  printf(fh, "~a ~%", fluidEMCouplingCollSignature(cdim)),
-  writeFluidEMCouplingLines(fh, cdim, append(["{",
-    "  // num_species:       number of species (momentum equations).",
-    "  // mass:              mass of each species.",
-    "  // cv:                heat capacity per particle c of each species, e = c n T (NULL: 3/2)."],
-    fluidEMCouplingSolveArgDoc, [
-    "  // avg:               output, the time averages [u_th (3), var, e_th] of each species at the @NN@ nodes",
-    "  //                    (node n: avg[s][FLUID_EM_COUPLING_COLL_NUM_AVG*n + c]; NULL: not written).",
-    "  // share:             output, the shared force and its work over the step, expansions [Px, Py, Pz, W]",
-    "  //                    times the Jacobian of the grid; the transport step takes them back.",
-    "  // fluid:             Euler state [rho, rho ux, rho uy, rho uz, E] per species: old time in, new time out",
-    "  //                    (rho is unchanged; E gains the change of |M|^2/(2 rho) and of the internal energy).",
-    "  // em:                [Ex, Ey, Ez, Bx, By, Bz]: E at the old time in, new time out."],
-    rest([
-    "{",
-    "  double emq[6][@NN@], Jq[3][@NN@];",
-    "  double flq[GKYL_MAX_SPECIES][5][@NN@], aq[GKYL_MAX_SPECIES][3][@NN@], Fq[GKYL_MAX_SPECIES][3][@NN@];",
-    "  double shq[GKYL_MAX_SPECIES][4][@NN@];",
-    "  for (int c = 0; c < 6; ++c) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&em[c * @NC@], emq[c]);",
-    "  }",
-    "  for (int c = 0; c < 3; ++c) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&curl_current[c * @NC@], Jq[c]);",
-    "  }",
-    "  for (int s = 0; s < num_species; ++s) {",
-    "    for (int c = 0; c < 5; ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&fluid[s][c * @NC@], flq[s][c]);",
-    "    }",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&app_accel[s][c * @NC@], aq[s][c]);",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&force[s][c * @NC@], Fq[s][c]);",
-    "    }",
-    "  }",
-    "",
-    "  for (int n = 0; n < @NN@; ++n) {",
-    "    double g2, phi, phi2;",
-    "    fluid_em_coupling_layer_coeffs((sigma ? sigma[n] : 0.0) * dt, &g2, &phi, &phi2);",
-    "    // the states of the grid carry the Jacobian at the node; the solve takes the physical values",
-    "    const double jac = jacob ? jacob[n] : 1.0, rjac = 1.0 / jac;",
-    "    const double jac_em = jacob_em ? jacob_em[n] : 1.0, rjac_em = 1.0 / jac_em;",
-    "    double E_n[3], extE_n[3], B_n[3], J_n[3];",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      E_n[c] = rjac_em * emq[c][n];",
-    "      extE_n[c] = ext_em[6 * n + c];",
-    "      B_n[c] = rjac_em * emq[3 + c][n] + ext_em[6 * n + 3 + c];",
-    "      J_n[c] = rjac_em * Jq[c][n] + app_current[3 * n + c];",
-    "    }",
-    "    double K_n[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];",
-    "    for (int s = 0; s < num_species; ++s) {",
-    "      for (int r = 0; r < num_species; ++r) {",
-    "        K_n[s][r] = 0.0;",
-    "      }",
-    "    }",
-    "    for (int p = 0; p < num_pairs; ++p) {",
-    "      K_n[pair[p][0]][pair[p][1]] = coef[p][n];",
-    "      K_n[pair[p][1]][pair[p][0]] = coef[p][n];",
-    "    }",
-    "    double rho_n[GKYL_MAX_SPECIES], eint_n[GKYL_MAX_SPECIES], eint_old[GKYL_MAX_SPECIES];",
-    "    double M_n[3 * GKYL_MAX_SPECIES], a_n[3 * GKYL_MAX_SPECIES], F_n[3 * GKYL_MAX_SPECIES];",
-    "    double avg_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_AVG];",
-    "    double share_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SHARE];",
-    "    const double *fric_n[GKYL_MAX_SPECIES];",
-    "    for (int s = 0; s < num_species; ++s) {",
-    "      double m2 = 0.0;",
-    "      for (int c = 0; c < 3; ++c) {",
-    "        M_n[3 * s + c] = rjac * flq[s][1 + c][n];",
-    "        a_n[3 * s + c] = aq[s][c][n];",
-    "        F_n[3 * s + c] = rjac * Fq[s][c][n];",
-    "        m2 += M_n[3 * s + c] * M_n[3 * s + c];",
-    "      }",
-    "      // rho > 0 and eint > 0 at the nodes: the vertex positivity limiter acts on every state that",
-    "      // enters the solve",
-    "      rho_n[s] = rjac * flq[s][0][n];",
-    "      eint_n[s] = rjac * flq[s][4][n] - 0.5 * m2 / rho_n[s];",
-    "      eint_old[s] = eint_n[s];",
-    "      fric_n[s] = fric && fric[s] ? &fric[s][FLUID_EM_COUPLING_COLL_NUM_STATIC * n] : 0;",
-    "    }",
-    "",
-    "    fluid_em_coupling_coll_node_solve(",
-    "      num_species, mass, cv, qbym, epsilon0, is_field_static, dt, dt_share, g2, phi, phi2, rho_n, a_n,",
-    "      fric_n,",
-    "      (const double (*)[GKYL_MAX_SPECIES])K_n, F_n, extE_n, B_n, J_n, M_n, eint_n, E_n, avg_n,",
-    "      share_n",
-    "    );",
-    "",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      emq[c][n] = jac_em * E_n[c];",
-    "    }",
-    "    for (int s = 0; s < num_species; ++s) {",
-    "      // change of |M|^2 as a product: no difference of squares",
-    "      double dm2 = 0.0;",
-    "      for (int c = 0; c < 3; ++c) {",
-    "        const double Mold = rjac * flq[s][1 + c][n];",
-    "        dm2 += (M_n[3 * s + c] - Mold) * (M_n[3 * s + c] + Mold);",
-    "        flq[s][1 + c][n] = jac * M_n[3 * s + c];",
-    "      }",
-    "      flq[s][4][n] += jac * (0.5 * dm2 / rho_n[s] + (eint_n[s] - eint_old[s]));",
-    "      for (int c = 0; c < 4; ++c) {",
-    "        shq[s][c][n] = jac * share_n[s][c];",
-    "      }",
-    "      for (int c = 0; avg && avg[s] && c < FLUID_EM_COUPLING_COLL_NUM_AVG; ++c) {",
-    "        avg[s][FLUID_EM_COUPLING_COLL_NUM_AVG * n + c] = avg_n[s][c];",
-    "      }",
-    "    }",
-    "  }",
-    "",
-    "  for (int c = 0; c < 3; ++c) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_modal(emq[c], &em[c * @NC@]);",
-    "  }",
-    "  for (int s = 0; s < num_species; ++s) {",
-    "    for (int c = 0; c < 4; ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_modal(flq[s][1 + c], &fluid[s][(1 + c) * @NC@]);",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_modal(shq[s][c], &share[s][c * @NC@]);",
-    "    }",
-    "  }",
-    "}"
-  ])))
-)$
+/* Arguments of the kernels of the source step of the split without collisions, documented in
+   their bodies. */
+fluidEMCouplingStepFreeDoc : [
+  "  // epsilon0:          permittivity of free space.",
+  "  // is_field_static:   true if the self-consistent electric field takes no fluid current.",
+  "  // dt_old, dt_new:    the transport steps before (0 at the start of a run) and after the source step,",
+  "  //                    whose solve is over (dt_old + dt_new)/2.",
+  "  // app_accel:         applied accelerations [ax, ay, az] per species.",
+  "  // ext_em:            external fields [Ex, Ey, Ez, Bx, By, Bz] at each of the @NN@ nodes (node n: ext_em[6*n + c]).",
+  "  // app_current:       applied current [Jx, Jy, Jz] at each of the @NN@ nodes (node n: app_current[3*n + c]).",
+  "  // curl_current:      expansions of the other known currents of the step [Jx, Jy, Jz] (the effective",
+  "  //                    current of the curl of B and the currents of species outside the solve).",
+  "  // sigma:             resistive layer, the damping rate of E at the @NN@ nodes (NULL: none).",
+  "  // jacob:             Jacobian of the grid at the @NN@ nodes, carried by the fluid states (NULL: 1).",
+  "  // jacob_em:          Jacobian of the grid at the @NN@ nodes, carried by em and curl_current (NULL: 1).",
+  "  // force:             force of the transport step on each species, expansions [Fx, Fy, Fz] times the",
+  "  //                    Jacobian of the grid.",
+  "  // rep:               output, the work of the kicks of the momenta less that of the offsets at the",
+  "  //                    time-centred flows, summed over the species, the expansion times the Jacobian of",
+  "  //                    the grid (NULL: not written)."]$
 
-/* Kernel of the source step of the split of a cell: nodal values, step of each node,
-   nodal-to-modal transform. */
+/* Lines of a kernel of the source step of the split that read the cell: the nodal values of the
+   field, of the known currents and, for each species, of its state, of its applied acceleration
+   and of the force of the transport step (and of the share the transport step before took back,
+   with collisions). */
+fluidEMCouplingStepReadLines(has_share) := append([
+  "  const double dt = 0.5 * (dt_old + dt_new);",
+  if has_share then "  double emq[6][@NN@], Jq[3][@NN@], repq[@NN@], wshq[@NN@];"
+  else "  double emq[6][@NN@], Jq[3][@NN@], repq[@NN@];",
+  "  double flq[GKYL_MAX_SPECIES][5][@NN@], aq[GKYL_MAX_SPECIES][3][@NN@], Fq[GKYL_MAX_SPECIES][3][@NN@];"],
+  if has_share then ["  double shoq[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SPLIT][@NN@];"] else [], [
+  "  for (int c = 0; c < 6; ++c) {",
+  "    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&em[c * @NC@], emq[c]);",
+  "  }",
+  "  for (int c = 0; c < 3; ++c) {",
+  "    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&curl_current[c * @NC@], Jq[c]);",
+  "  }",
+  "  for (int s = 0; s < num_species; ++s) {",
+  "    for (int c = 0; c < (has_energy[s] ? 5 : 4); ++c) {",
+  "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&fluid[s][c * @NC@], flq[s][c]);",
+  "    }",
+  "    for (int c = 0; c < 3; ++c) {",
+  "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&app_accel[s][c * @NC@], aq[s][c]);",
+  "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&force[s][c * @NC@], Fq[s][c]);",
+  "    }"],
+  if has_share then [
+  "    for (int c = 0; c < FLUID_EM_COUPLING_COLL_NUM_SPLIT; ++c) {",
+  "      if (share_old && share_old[s]) {",
+  "        fluid_em_coupling_@CDIM@x_ser_p1_nodal(&share_old[s][c * @NC@], shoq[s][c]);",
+  "      } else {",
+  "        for (int n = 0; n < @NN@; ++n) {",
+  "          shoq[s][c][n] = 0.0;",
+  "        }",
+  "      }",
+  "    }"] else [], [
+  "  }",
+  ""])$
+
+/* Lines of a kernel of the source step of the split at the start of the loop over the nodes: the
+   physical values of the fields and of the known currents of a node (the states of the grid carry
+   the Jacobian at the node). */
+fluidEMCouplingStepNodeLines : [
+  "  for (int n = 0; n < @NN@; ++n) {",
+  "    const double jac = jacob ? jacob[n] : 1.0, rjac = 1.0 / jac;",
+  "    const double jac_em = jacob_em ? jacob_em[n] : 1.0, rjac_em = 1.0 / jac_em;",
+  "    double E_n[3], extE_n[3], B_n[3], J_n[3];",
+  "    for (int c = 0; c < 3; ++c) {",
+  "      E_n[c] = rjac_em * emq[c][n];",
+  "      extE_n[c] = ext_em[6 * n + c];",
+  "      B_n[c] = rjac_em * emq[3 + c][n] + ext_em[6 * n + 3 + c];",
+  "      J_n[c] = rjac_em * Jq[c][n] + app_current[3 * n + c];",
+  "    }"]$
+
+/* Lines of a kernel of the source step of the split that write the cell: the new momenta, energies
+   and E of a node, and the nodal-to-modal transforms. */
+fluidEMCouplingStepWriteLines(has_share) := append([
+  "    repq[n] = jac * rep_n;"],
+  if has_share then ["    wshq[n] = jac * wsh_n;"] else [], [
+  "    for (int c = 0; c < 3; ++c) {",
+  "      emq[c][n] = jac_em * E_n[c];",
+  "    }",
+  "    for (int s = 0; s < num_species; ++s) {",
+  "      for (int c = 0; c < 3; ++c) {",
+  "        flq[s][1 + c][n] = jac * M_n[3 * s + c];",
+  "      }",
+  "      if (has_energy[s]) {",
+  "        flq[s][4][n] += jac * den_n[s];",
+  "      }",
+  "    }",
+  "  }",
+  "",
+  "  if (!is_field_static) {",
+  "    for (int c = 0; c < 3; ++c) {",
+  "      fluid_em_coupling_@CDIM@x_ser_p1_modal(emq[c], &em[c * @NC@]);",
+  "    }",
+  "  }",
+  "  for (int s = 0; s < num_species; ++s) {",
+  "    for (int c = 1; c < (has_energy[s] ? 5 : 4); ++c) {",
+  "      fluid_em_coupling_@CDIM@x_ser_p1_modal(flq[s][c], &fluid[s][c * @NC@]);",
+  "    }",
+  "  }",
+  "  if (rep) {",
+  "    fluid_em_coupling_@CDIM@x_ser_p1_modal(repq, rep);",
+  "  }"],
+  if has_share then [
+  "  if (wshare) {",
+  "    fluid_em_coupling_@CDIM@x_ser_p1_modal(wshq, wshare);",
+  "  }"] else [], [
+  "}"])$
+
+/* Kernel of the source step of the split of a cell of Newtonian species without collisions: nodal
+   values, the kicks around the direct solve of each node, nodal-to-modal transform. */
 calcFluidEMCouplingStep(fh, funcName, cdim) := block([],
   printf(fh, "#include <gkyl_fluid_em_coupling_step_kernels.h> ~%"),
   printf(fh, "~a ~%", fluidEMCouplingStepSignature(cdim)),
   writeFluidEMCouplingLines(fh, cdim, append(["{",
     "  // num_species:       number of species (momentum equations).",
-    "  // mass:              mass of each species, with collisions among the species (NULL: none).",
-    "  // cv:                heat capacity per particle c of each species, e = c n T (NULL: 3/2).",
-    "  // has_energy:        whether the state of each species carries an energy (not isothermal Euler).",
-    "  // is_sr, sr_eos:     whether each species is special relativistic, and its equation of state (a solve",
-    "  //                    with relativistic species has no collisions)."],
-    fluidEMCouplingStepArgDoc, [
-    "  //                    coef and fric are NULL where the solve has none.",
-    "  // avg:               output with collisions, the averages of the solve of each species at the @NN@",
-    "  //                    nodes (node n: avg[s][FLUID_EM_COUPLING_COLL_NUM_AVG*n + c]; NULL: not written)."],
-    fluidEMCouplingStepOutDoc, [
-    "  // fluid, em:         the staggered state in, the next one out (fluid_em_coupling_coll_node_split_step,",
-    "  //                    fluid_em_coupling_sr_node_split_step; the density is unchanged)."],
-    rest([
-    "{",
-    "  const double dt = 0.5 * (dt_old + dt_new);",
-    "  double emq[6][@NN@], Jq[3][@NN@], repq[@NN@], wshq[@NN@];",
-    "  double flq[GKYL_MAX_SPECIES][5][@NN@], aq[GKYL_MAX_SPECIES][3][@NN@], Fq[GKYL_MAX_SPECIES][3][@NN@];",
-    "  double shoq[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SPLIT][@NN@];",
-    "  bool any_sr = false;",
-    "  for (int c = 0; c < 6; ++c) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&em[c * @NC@], emq[c]);",
-    "  }",
-    "  for (int c = 0; c < 3; ++c) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_nodal(&curl_current[c * @NC@], Jq[c]);",
-    "  }",
-    "  for (int s = 0; s < num_species; ++s) {",
-    "    any_sr = any_sr || is_sr[s];",
-    "    for (int c = 0; c < (has_energy[s] ? 5 : 4); ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&fluid[s][c * @NC@], flq[s][c]);",
-    "    }",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&app_accel[s][c * @NC@], aq[s][c]);",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_nodal(&force[s][c * @NC@], Fq[s][c]);",
-    "    }",
-    "    for (int c = 0; c < FLUID_EM_COUPLING_COLL_NUM_SPLIT; ++c) {",
-    "      if (share_old && share_old[s]) {",
-    "        fluid_em_coupling_@CDIM@x_ser_p1_nodal(&share_old[s][c * @NC@], shoq[s][c]);",
-    "      } else {",
-    "        for (int n = 0; n < @NN@; ++n) {",
-    "          shoq[s][c][n] = 0.0;",
-    "        }",
+    "  // qbym:              charge/mass ratio of each species.",
+    "  // has_energy:        whether the state of each species carries an energy (not isothermal Euler)."],
+    fluidEMCouplingStepFreeDoc, [
+    "  // fluid, em:         the staggered state in, the next one out (fluid_em_coupling_node_split_step;",
+    "  //                    the density is unchanged)."],
+    fluidEMCouplingStepReadLines(false),
+    fluidEMCouplingStepNodeLines, [
+    "    double rho_n[GKYL_MAX_SPECIES], den_n[GKYL_MAX_SPECIES];",
+    "    double M_n[3 * GKYL_MAX_SPECIES], M_old[3 * GKYL_MAX_SPECIES], a_n[3 * GKYL_MAX_SPECIES];",
+    "    double F_n[3 * GKYL_MAX_SPECIES];",
+    "    for (int s = 0; s < num_species; ++s) {",
+    "      rho_n[s] = rjac * flq[s][0][n];",
+    "      for (int c = 0; c < 3; ++c) {",
+    "        M_n[3 * s + c] = rjac * flq[s][1 + c][n];",
+    "        M_old[3 * s + c] = M_n[3 * s + c];",
+    "        a_n[3 * s + c] = aq[s][c][n];",
+    "        F_n[3 * s + c] = rjac * Fq[s][c][n];",
     "      }",
     "    }",
-    "  }",
-    "",
-    "  for (int n = 0; n < @NN@; ++n) {",
-    "    const double jac = jacob ? jacob[n] : 1.0, rjac = 1.0 / jac;",
-    "    const double jac_em = jacob_em ? jacob_em[n] : 1.0, rjac_em = 1.0 / jac_em;",
-    "    double E_n[3], extE_n[3], B_n[3], J_n[3];",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      E_n[c] = rjac_em * emq[c][n];",
-    "      extE_n[c] = ext_em[6 * n + c];",
-    "      B_n[c] = rjac_em * emq[3 + c][n] + ext_em[6 * n + 3 + c];",
-    "      J_n[c] = rjac_em * Jq[c][n] + app_current[3 * n + c];",
-    "    }",
-    "    double rho_n[GKYL_MAX_SPECIES], en_n[GKYL_MAX_SPECIES], den_n[GKYL_MAX_SPECIES];",
+    "    const double sigma_dt = (sigma ? sigma[n] : 0.0) * dt;",
+    "    double rep_n = 0.0;",
+    "    fluid_em_coupling_node_split_step(",
+    "      num_species, qbym, epsilon0, is_field_static, dt_old, dt_new, sigma_dt, rho_n, a_n, F_n, extE_n,",
+    "      B_n, J_n, M_n, E_n, &rep_n",
+    "    );",
+    "    for (int s = 0; s < num_species; ++s) {",
+    "      // the change of |M|^2/(2 rho) as a product",
+    "      double dm2 = 0.0;",
+    "      for (int c = 0; c < 3; ++c) {",
+    "        dm2 += (M_n[3 * s + c] - M_old[3 * s + c]) * (M_n[3 * s + c] + M_old[3 * s + c]);",
+    "      }",
+    "      den_n[s] = 0.5 * dm2 / rho_n[s];",
+    "    }"],
+    fluidEMCouplingStepWriteLines(false)))
+)$
+
+/* Kernel of the source step of the split of a cell of Newtonian species with collisions, among the
+   species and with static ones (one solve): nodal values, step of each node, nodal-to-modal
+   transform. */
+calcFluidEMCouplingCollStep(fh, funcName, cdim) := block([],
+  printf(fh, "#include <gkyl_fluid_em_coupling_step_kernels.h> ~%"),
+  printf(fh, "~a ~%", fluidEMCouplingCollStepSignature(cdim)),
+  writeFluidEMCouplingLines(fh, cdim, append(["{",
+    "  // num_species:       number of species (momentum equations).",
+    "  // mass:              mass of each species.",
+    "  // cv:                heat capacity per particle c of each species, e = c n T (NULL: 3/2).",
+    "  // has_energy:        whether the state of each species carries an energy (not isothermal Euler; a",
+    "  //                    species without one has no pair and no static partner)."],
+    fluidEMCouplingStepArgDoc, [
+    "  //                    coef and fric are NULL where the solve has none.",
+    "  // avg:               output, the averages of the solve of each species at the @NN@ nodes (node n:",
+    "  //                    avg[s][FLUID_EM_COUPLING_COLL_NUM_AVG*n + c]; NULL: not written)."],
+    fluidEMCouplingStepOutDoc, [
+    "  // fluid, em:         the staggered state in, the next one out (fluid_em_coupling_coll_node_split_step;",
+    "  //                    the density is unchanged)."],
+    fluidEMCouplingStepReadLines(true),
+    fluidEMCouplingStepNodeLines, [
+    "    double rho_n[GKYL_MAX_SPECIES], den_n[GKYL_MAX_SPECIES];",
     "    double M_n[3 * GKYL_MAX_SPECIES], M_old[3 * GKYL_MAX_SPECIES], a_n[3 * GKYL_MAX_SPECIES];",
     "    double F_n[3 * GKYL_MAX_SPECIES], eint_n[GKYL_MAX_SPECIES], eint_old[GKYL_MAX_SPECIES];",
     "    double sho_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_SPLIT];",
@@ -757,7 +609,6 @@ calcFluidEMCouplingStep(fh, funcName, cdim) := block([],
     "    for (int s = 0; s < num_species; ++s) {",
     "      double m2 = 0.0;",
     "      rho_n[s] = rjac * flq[s][0][n];",
-    "      en_n[s] = has_energy[s] ? rjac * flq[s][4][n] : 0.0;",
     "      for (int c = 0; c < 3; ++c) {",
     "        M_n[3 * s + c] = rjac * flq[s][1 + c][n];",
     "        M_old[3 * s + c] = M_n[3 * s + c];",
@@ -768,89 +619,80 @@ calcFluidEMCouplingStep(fh, funcName, cdim) := block([],
     "      for (int c = 0; c < FLUID_EM_COUPLING_COLL_NUM_SPLIT; ++c) {",
     "        sho_n[s][c] = rjac * shoq[s][c][n];",
     "      }",
-    "      eint_n[s] = has_energy[s] ? en_n[s] - 0.5 * m2 / rho_n[s] : 0.0;",
+    "      eint_n[s] = has_energy[s] ? rjac * flq[s][4][n] - 0.5 * m2 / rho_n[s] : 0.0;",
     "      eint_old[s] = eint_n[s];",
     "      fric_n[s] = fric && fric[s] ? &fric[s][FLUID_EM_COUPLING_COLL_NUM_STATIC * n] : 0;",
     "    }",
     "    const double sigma_dt = (sigma ? sigma[n] : 0.0) * dt;",
     "    double rep_n = 0.0, wsh_n = 0.0;",
-    "    if (any_sr) {",
-    "      fluid_em_coupling_sr_node_split_step(",
-    "        num_species, qbym, is_sr, sr_eos, epsilon0, is_field_static, dt_old, dt_new, sigma_dt, rho_n,",
-    "        en_n, a_n, F_n, extE_n, B_n, J_n, M_n, E_n, den_n, &rep_n",
-    "      );",
-    "      for (int s = 0; s < num_species; ++s) {",
-    "        for (int r = 0; !is_sync && proj && proj[s] && r < num_species; ++r) {",
-    "          proj[s][num_species * n + r] = 0.0;",
-    "        }",
-    "      }",
-    "    } else {",
-    "      double K_n[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];",
-    "      for (int s = 0; s < num_species; ++s) {",
-    "        for (int r = 0; r < num_species; ++r) {",
-    "          K_n[s][r] = 0.0;",
-    "        }",
-    "      }",
-    "      for (int p = 0; p < num_pairs; ++p) {",
-    "        K_n[pair[p][0]][pair[p][1]] = coef[p][n];",
-    "        K_n[pair[p][1]][pair[p][0]] = coef[p][n];",
-    "      }",
-    "      double avg_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_AVG];",
-    "      double proj_n[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];",
-    "      fluid_em_coupling_coll_node_split_step(",
-    "        num_species, mass, cv, qbym, epsilon0, is_field_static, dt_old, dt_new, is_sync, sigma_dt,",
-    "        has_energy, rho_n, a_n, fric_n, (const double (*)[GKYL_MAX_SPECIES])K_n, F_n,",
-    "        share_old ? (const double (*)[FLUID_EM_COUPLING_COLL_NUM_SPLIT])sho_n : 0, extE_n, B_n, J_n,",
-    "        M_n, eint_n, E_n, avg_n, proj_n, &rep_n, &wsh_n",
-    "      );",
-    "      for (int s = 0; s < num_species; ++s) {",
-    "        for (int c = 0; avg && avg[s] && c < FLUID_EM_COUPLING_COLL_NUM_AVG; ++c) {",
-    "          avg[s][FLUID_EM_COUPLING_COLL_NUM_AVG * n + c] = avg_n[s][c];",
-    "        }",
-    "        for (int r = 0; !is_sync && proj && proj[s] && r < num_species; ++r) {",
-    "          proj[s][num_species * n + r] = proj_n[s][r];",
-    "        }",
-    "        // the change of |M|^2/(2 rho) as a product, and of the internal energy",
-    "        double dm2 = 0.0;",
-    "        for (int c = 0; c < 3; ++c) {",
-    "          dm2 += (M_n[3 * s + c] - M_old[3 * s + c]) * (M_n[3 * s + c] + M_old[3 * s + c]);",
-    "        }",
-    "        den_n[s] = 0.5 * dm2 / rho_n[s] + (eint_n[s] - eint_old[s]);",
-    "      }",
-    "    }",
-    "    repq[n] = jac * rep_n;",
-    "    wshq[n] = jac * wsh_n;",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      emq[c][n] = jac_em * E_n[c];",
-    "    }",
+    "    double K_n[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];",
     "    for (int s = 0; s < num_species; ++s) {",
+    "      for (int r = 0; r < num_species; ++r) {",
+    "        K_n[s][r] = 0.0;",
+    "      }",
+    "    }",
+    "    for (int p = 0; p < num_pairs; ++p) {",
+    "      K_n[pair[p][0]][pair[p][1]] = coef[p][n];",
+    "      K_n[pair[p][1]][pair[p][0]] = coef[p][n];",
+    "    }",
+    "    double avg_n[GKYL_MAX_SPECIES][FLUID_EM_COUPLING_COLL_NUM_AVG];",
+    "    double proj_n[GKYL_MAX_SPECIES][GKYL_MAX_SPECIES];",
+    "    fluid_em_coupling_coll_node_split_step(",
+    "      num_species, mass, cv, qbym, epsilon0, is_field_static, dt_old, dt_new, is_sync, sigma_dt,",
+    "      rho_n, a_n, fric_n, (const double (*)[GKYL_MAX_SPECIES])K_n, F_n,",
+    "      share_old ? (const double (*)[FLUID_EM_COUPLING_COLL_NUM_SPLIT])sho_n : 0, extE_n, B_n, J_n,",
+    "      M_n, eint_n, E_n, avg_n, proj_n, &rep_n, &wsh_n",
+    "    );",
+    "    for (int s = 0; s < num_species; ++s) {",
+    "      for (int c = 0; avg && avg[s] && c < FLUID_EM_COUPLING_COLL_NUM_AVG; ++c) {",
+    "        avg[s][FLUID_EM_COUPLING_COLL_NUM_AVG * n + c] = avg_n[s][c];",
+    "      }",
+    "      for (int r = 0; !is_sync && proj && proj[s] && r < num_species; ++r) {",
+    "        proj[s][num_species * n + r] = proj_n[s][r];",
+    "      }",
+    "      // the change of |M|^2/(2 rho) as a product, and of the internal energy",
+    "      double dm2 = 0.0;",
     "      for (int c = 0; c < 3; ++c) {",
-    "        flq[s][1 + c][n] = jac * M_n[3 * s + c];",
+    "        dm2 += (M_n[3 * s + c] - M_old[3 * s + c]) * (M_n[3 * s + c] + M_old[3 * s + c]);",
     "      }",
-    "      if (has_energy[s]) {",
-    "        flq[s][4][n] += jac * den_n[s];",
+    "      den_n[s] = 0.5 * dm2 / rho_n[s] + (eint_n[s] - eint_old[s]);",
+    "    }"],
+    fluidEMCouplingStepWriteLines(true)))
+)$
+
+/* Kernel of the source step of the split of a cell with relativistic species, without collisions:
+   nodal values, step of each node, nodal-to-modal transform. */
+calcFluidEMCouplingSrStep(fh, funcName, cdim) := block([],
+  printf(fh, "#include <gkyl_fluid_em_coupling_step_kernels.h> ~%"),
+  printf(fh, "~a ~%", fluidEMCouplingSrStepSignature(cdim)),
+  writeFluidEMCouplingLines(fh, cdim, append(["{",
+    "  // num_species:       number of species (momentum equations).",
+    "  // qbym:              charge/mass ratio of each species.",
+    "  // has_energy:        whether the state of each species carries an energy (not isothermal Euler).",
+    "  // is_sr, sr_eos:     whether each species is special relativistic, and its equation of state."],
+    fluidEMCouplingStepFreeDoc, [
+    "  // fluid, em:         the staggered state in, the next one out (fluid_em_coupling_sr_node_split_step;",
+    "  //                    the density is unchanged)."],
+    fluidEMCouplingStepReadLines(false),
+    fluidEMCouplingStepNodeLines, [
+    "    double rho_n[GKYL_MAX_SPECIES], en_n[GKYL_MAX_SPECIES], den_n[GKYL_MAX_SPECIES];",
+    "    double M_n[3 * GKYL_MAX_SPECIES], a_n[3 * GKYL_MAX_SPECIES], F_n[3 * GKYL_MAX_SPECIES];",
+    "    for (int s = 0; s < num_species; ++s) {",
+    "      rho_n[s] = rjac * flq[s][0][n];",
+    "      en_n[s] = has_energy[s] ? rjac * flq[s][4][n] : 0.0;",
+    "      for (int c = 0; c < 3; ++c) {",
+    "        M_n[3 * s + c] = rjac * flq[s][1 + c][n];",
+    "        a_n[3 * s + c] = aq[s][c][n];",
+    "        F_n[3 * s + c] = rjac * Fq[s][c][n];",
     "      }",
     "    }",
-    "  }",
-    "",
-    "  if (!is_field_static) {",
-    "    for (int c = 0; c < 3; ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_modal(emq[c], &em[c * @NC@]);",
-    "    }",
-    "  }",
-    "  for (int s = 0; s < num_species; ++s) {",
-    "    for (int c = 1; c < (has_energy[s] ? 5 : 4); ++c) {",
-    "      fluid_em_coupling_@CDIM@x_ser_p1_modal(flq[s][c], &fluid[s][c * @NC@]);",
-    "    }",
-    "  }",
-    "  if (rep) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_modal(repq, rep);",
-    "  }",
-    "  if (wshare) {",
-    "    fluid_em_coupling_@CDIM@x_ser_p1_modal(wshq, wshare);",
-    "  }",
-    "}"
-  ])))
+    "    const double sigma_dt = (sigma ? sigma[n] : 0.0) * dt;",
+    "    double rep_n = 0.0;",
+    "    fluid_em_coupling_sr_node_split_step(",
+    "      num_species, qbym, is_sr, sr_eos, epsilon0, is_field_static, dt_old, dt_new, sigma_dt, rho_n,",
+    "      en_n, a_n, F_n, extE_n, B_n, J_n, M_n, E_n, den_n, &rep_n",
+    "    );"],
+    fluidEMCouplingStepWriteLines(false)))
 )$
 
 /* Kernel of the blend of a cell: the states blended coefficient by coefficient, and the correction

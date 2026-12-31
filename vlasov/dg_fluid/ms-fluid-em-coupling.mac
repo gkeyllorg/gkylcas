@@ -20,20 +20,10 @@ printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%~%")$
 for cdim : 1 thru 3 do (
   writeFluidEMCouplingHelpers(fh, cdim),
-  printf(fh, "~a; ~%~%", fluidEMCouplingSignature(cdim)),
-  printf(fh, "~a; ~%~%", fluidEMCouplingFricSignature(cdim))
+  printf(fh, "~a; ~%~%", fluidEMCouplingSignature(cdim))
 )$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
-
-/* Kernels of the solve with collisions with static species (fluid_em_coupling_fric_<c>x_ser_p1). */
-for cdim : 1 thru 3 do (
-  funcName : sconcat("fluid_em_coupling_fric_", cdim, "x_ser_p1"),
-  disp(printf(false, "Creating ~a", funcName)),
-  fh : openw(sconcat("~/max-out/", funcName, ".c")),
-  calcFluidEMCouplingFric(fh, funcName, cdim),
-  close(fh)
-)$
 
 /* Kernels and header of the solve with special relativistic species
    (fluid_em_coupling_sr_<c>x_ser_p1). */
@@ -57,35 +47,25 @@ for cdim : 1 thru 3 do printf(fh, "~a; ~%~%", fluidEMCouplingSrSignature(cdim))$
 printf(fh, "EXTERN_C_END ~%")$
 close(fh)$
 
-/* Kernels and header of the solve with collisions among the species
-   (fluid_em_coupling_coll_<c>x_ser_p1). */
-for cdim : 1 thru 3 do (
-  funcName : sconcat("fluid_em_coupling_coll_", cdim, "x_ser_p1"),
-  disp(printf(false, "Creating ~a", funcName)),
-  fh : openw(sconcat("~/max-out/", funcName, ".c")),
-  calcFluidEMCouplingColl(fh, funcName, cdim),
-  close(fh)
-)$
-
-fh : openw("~/max-out/gkyl_fluid_em_coupling_coll_kernels.h")$
-printf(fh, "#pragma once ~%")$
-printf(fh, "#include <math.h> ~%")$
-printf(fh, "#include <stdbool.h> ~%")$
-printf(fh, "#include <gkyl_fluid_em_coupling_coll_node.h> ~%")$
-printf(fh, "#include <gkyl_fluid_em_coupling_kernels.h> ~%")$
-printf(fh, "#include <gkyl_util.h> ~%")$
-printf(fh, "EXTERN_C_BEG ~%~%")$
-for cdim : 1 thru 3 do printf(fh, "~a; ~%~%", fluidEMCouplingCollSignature(cdim))$
-printf(fh, "EXTERN_C_END ~%")$
-close(fh)$
-
-/* Kernels and header of the source step and of the blend of the staggered split
-   (fluid_em_coupling_step_<c>x_ser_p1, fluid_em_coupling_blend_<c>x_ser_p1). */
+/* Kernels and header of the source step (one kernel for each family of solves) and of the blend
+   of the staggered split (fluid_em_coupling_step_<c>x_ser_p1,
+   fluid_em_coupling_coll_step_<c>x_ser_p1, fluid_em_coupling_sr_step_<c>x_ser_p1,
+   fluid_em_coupling_blend_<c>x_ser_p1). */
 for cdim : 1 thru 3 do (
   funcName : sconcat("fluid_em_coupling_step_", cdim, "x_ser_p1"),
   disp(printf(false, "Creating ~a", funcName)),
   fh : openw(sconcat("~/max-out/", funcName, ".c")),
   calcFluidEMCouplingStep(fh, funcName, cdim),
+  close(fh),
+  funcName : sconcat("fluid_em_coupling_coll_step_", cdim, "x_ser_p1"),
+  disp(printf(false, "Creating ~a", funcName)),
+  fh : openw(sconcat("~/max-out/", funcName, ".c")),
+  calcFluidEMCouplingCollStep(fh, funcName, cdim),
+  close(fh),
+  funcName : sconcat("fluid_em_coupling_sr_step_", cdim, "x_ser_p1"),
+  disp(printf(false, "Creating ~a", funcName)),
+  fh : openw(sconcat("~/max-out/", funcName, ".c")),
+  calcFluidEMCouplingSrStep(fh, funcName, cdim),
   close(fh),
   funcName : sconcat("fluid_em_coupling_blend_", cdim, "x_ser_p1"),
   disp(printf(false, "Creating ~a", funcName)),
@@ -105,6 +85,8 @@ printf(fh, "#include <gkyl_util.h> ~%")$
 printf(fh, "EXTERN_C_BEG ~%~%")$
 for cdim : 1 thru 3 do (
   printf(fh, "~a; ~%~%", fluidEMCouplingStepSignature(cdim)),
+  printf(fh, "~a; ~%~%", fluidEMCouplingCollStepSignature(cdim)),
+  printf(fh, "~a; ~%~%", fluidEMCouplingSrStepSignature(cdim)),
   printf(fh, "~a; ~%~%", fluidEMCouplingBlendSignature(cdim))
 )$
 printf(fh, "EXTERN_C_END ~%")$
