@@ -9,18 +9,20 @@
    with psi_a the products over the transverse directions (ascending) of [1/sqrt(2), sqrt(3/2) s],
    a = bit 0 for the first transverse direction and bit 1 for the second (psi_0 = 1 in 1x).
 
-   pkpm_remap_flux_trace_<dir>_<c>x1v_ser_p1(jdinv_l, jdinv_r, f_l, f_r, G_l, G_r)
+   pkpm_remap_flux_trace_<dir>_<c>x1v_ser_p1(jvinv, f_l, f_r, G_l, G_r)
      The traces of the eight blocks of one velocity cell on both sides of a face of direction dir,
      G_s[c*NT + a*3 + m] = int psi_a phi_m X_c(trace), the left cell at its upper edge and the
-     right cell at its lower edge, each scaled by 1/J_dir of its cell: the blocks are stored
-     Jacobian-weighted, and the flux needs (J X)/J_dir, as the face Jacobian J/J_dir times the
-     physical trace.
+     right cell at its lower edge, each scaled by the reciprocal jvinv of the velocity-space
+     Jacobian of the velocity cell. The blocks are stored weighted by that Jacobian and by the
+     Jacobian of the configuration-space grid; the latter varies along the face and is divided
+     out by the caller at the transverse nodes (the factors in psi of pkpm_remap_flux_to_face_*).
 
    pkpm_remap_flux_store_<dir>_<c>x1v_ser_p1(wpsi, proj, flux)
      Accumulate into the stored surface modes of one side of the face the Legendre projections
      proj[m*8 + c] of the eight blocks at one transverse node:
      flux[c*NK + k(a, m)] += wpsi[a] proj[m*8 + c]/coef_k, where wpsi[a] = (weight of the node)
-     psi_a(node) and coef_k the factor of the surface mode in the factorized basis.
+     (area element of the face at the node) psi_a(node) and coef_k the factor of the surface mode
+     in the factorized basis.
 
    pkpm_remap_flux_interval_<dir>_1v_p2(fc, w_lo, w_up, side_l, side_r, cell_l, cell_r, Y_l, Y_r,
                                         P_l, P_r, mom, share)
@@ -45,6 +47,8 @@
      (pkpm_remap_flux_trace_*) at the node as Legendre coefficients in w, X[m*8 + c] of
      [1, eta, 3 eta^2 - 1], in the frame of the side, and the same in the face frame, Y, by the
      change of frame with the factors fwd (pkpm_harm_frame_change, gkyl_pkpm_harm_coeffs.h).
+     psi holds the transverse modes at the node times the reciprocal of the Jacobian of the
+     configuration-space grid of the side there, so that X and Y are the blocks of the plasma.
 
    pkpm_remap_flux_from_face_<dir>_<c>x1v_ser_p1(wpsi, bck, P, flux)
      One velocity cell of one side at a transverse node: the projection P of the face-frame flux
@@ -94,9 +98,9 @@ calcPKPMRemapFluxTrace(dir, fh, funcNm, cdim) := block(
   gl : calcInnerProdList(ipVars, 1, tr, subst(cv = 1, doExpand1(fl, pkbP))),
   gr : calcInnerProdList(ipVars, 1, tr, subst(cv = -1, doExpand1(fr, pkbP))),
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(double jdinv_l, double jdinv_r, const double *f_l, const double *f_r,
+  printf(fh, "GKYL_CU_DH void ~a(double jvinv, const double *f_l, const double *f_r,
   double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r) ~%{ ~%", funcNm),
-  printf(fh, "  // jdinv_l/r: 1/J_~a of the left/right cell (J_~a: position-map Jacobian of direction ~a). ~%", cv, cv, cv),
+  printf(fh, "  // jvinv:     Reciprocal of the velocity-space Jacobian of the velocity cell. ~%"),
   printf(fh, "  // f_l/f_r:   Jacobian-weighted blocks J [F, G, M0_perp, N_perp] of one velocity cell in the left/right cell. ~%"),
   printf(fh, "  // G_l/G_r:   Output modal traces of the eight blocks on the face of direction ~a: ~%", cv),
   printf(fh, "  //            G[c*~a + a*3 + m], a transverse mode, m Legendre mode in w. ~%", NT),
@@ -104,9 +108,9 @@ calcPKPMRemapFluxTrace(dir, fh, funcNm, cdim) := block(
   printf(fh, "    const double *fl = &f_l[c*~a], *fr = &f_r[c*~a]; ~%", NP, NP),
   printf(fh, "    double *gl = &G_l[c*~a], *gr = &G_r[c*~a]; ~%", NT, NT),
   for k : 1 thru NT do
-    printf(fh, "    gl[~a] = jdinv_l*(~a); ~%", k-1, float(expand(gl[k]))),
+    printf(fh, "    gl[~a] = jvinv*(~a); ~%", k-1, float(expand(gl[k]))),
   for k : 1 thru NT do
-    printf(fh, "    gr[~a] = jdinv_r*(~a); ~%", k-1, float(expand(gr[k]))),
+    printf(fh, "    gr[~a] = jvinv*(~a); ~%", k-1, float(expand(gr[k]))),
   printf(fh, "  } ~%"),
   printf(fh, "} ~%")
 )$

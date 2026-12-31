@@ -51,7 +51,7 @@ for c : 1 thru 3 do (
     close(fh),
     funcName : sconcat("pkpm_remap_flux_trace_", remapDirs[d], "_", c, "x1v_ser_p1"),
     disp(printf(false, "Creating ~a", funcName)),
-    printf(fhH, "GKYL_CU_DH void ~a(double jdinv_l, double jdinv_r, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); ~%", funcName),
+    printf(fhH, "GKYL_CU_DH void ~a(double jvinv, const double *f_l, const double *f_r, double* GKYL_RESTRICT G_l, double* GKYL_RESTRICT G_r); ~%", funcName),
     fh : openw(sconcat("~/max-out/", funcName, ".c")),
     calcPKPMRemapFluxTrace(d, fh, funcName, c),
     close(fh),
