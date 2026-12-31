@@ -17,17 +17,25 @@
      Jacobian of the configuration-space grid; the latter varies along the face and is divided
      out by the caller at the transverse nodes (the factors in psi of pkpm_remap_flux_to_face_*).
 
-   pkpm_remap_flux_store_<dir>_<c>x1v_ser_p1(wpsi, proj, flux)
+   The vectors of a transverse node (the flow, the field direction and the blocks M0_perp and
+   N_perp) are held by their components in the frame of the node, an orthonormal triple whose
+   first vector is the unit normal of the face: the flux through the face is then the flux of
+   pkpm_harm_conf_flux (gkyl_pkpm_harm_coeffs.h) through the first direction, on any face. The
+   kernels that take the blocks to a node and back (to_face, from_face, store) take the triple
+   as rot[3*a + i], component i of vector a in the basis of the stored blocks.
+
+   pkpm_remap_flux_store_<dir>_<c>x1v_ser_p1(wpsi, rot, proj, flux)
      Accumulate into the stored surface modes of one side of the face the Legendre projections
-     proj[m*8 + c] of the eight blocks at one transverse node:
+     proj[m*8 + c] of the eight blocks at one transverse node, with their vector blocks taken
+     from the frame of the node back to the basis of the stored blocks:
      flux[c*NK + k(a, m)] += wpsi[a] proj[m*8 + c]/coef_k, where wpsi[a] = (weight of the node)
      (area element of the face at the node) psi_a(node) and coef_k the factor of the surface mode
      in the factorized basis.
 
-   pkpm_remap_flux_interval_<dir>_1v_p2(fc, w_lo, w_up, side_l, side_r, cell_l, cell_r, Y_l, Y_r,
-                                        P_l, P_r, mom, share)
-     One interval [w_lo, w_up] of the velocity supermesh of a transverse node of a face of
-     direction dir, in the face-frame label wbar. On it each side s is in one velocity cell, where
+   pkpm_remap_flux_interval_1v_p2(fc, w_lo, w_up, side_l, side_r, cell_l, cell_r, Y_l, Y_r,
+                                  P_l, P_r, mom, share)
+     One interval [w_lo, w_up] of the velocity supermesh of a transverse node of a face, in the
+     face-frame label wbar. On it each side s is in one velocity cell, where
      its eight blocks in the face frame are X_s = Y_s[c] + Y_s[8 + c] eta_s + Y_s[16 + c] (3 eta_s^2 - 1),
      eta_s = cell_s[0] + cell_s[1] wbar the cell coordinate of the side. The kernel adds the
      3-point Gauss-Legendre quadrature over the interval (exact: the flux is at most cubic between
@@ -39,32 +47,33 @@
                      w_s^2 |F| + 2 |G| (energy) of the flux in the frame of side s, w_s = r wbar + c,
                      in total and, times cell_s[2], outside the grid of the side.
      A side outside its velocity grid passes Y_s = 0 and cell_s = [0, 0, 1] (with any P_s, which
-     then receives zero); a side inside passes cell_s[2] = 0. The kernel does not depend on the
-     configuration-space dimension: it sees one transverse node.
+     then receives zero); a side inside passes cell_s[2] = 0. The kernel depends neither on the
+     configuration-space dimension nor on the direction of the face: it sees one transverse node,
+     in the frame of the node.
 
-   pkpm_remap_flux_to_face_<c>x1v_ser_p1(psi, fwd, G, X, Y)
+   pkpm_remap_flux_to_face_<c>x1v_ser_p1(psi, rot, fwd, G, X, Y)
      One velocity cell of one side at a transverse node: the blocks of the modal traces G
      (pkpm_remap_flux_trace_*) at the node as Legendre coefficients in w, X[m*8 + c] of
-     [1, eta, 3 eta^2 - 1], in the frame of the side, and the same in the face frame, Y, by the
-     change of frame with the factors fwd (pkpm_harm_frame_change, gkyl_pkpm_harm_coeffs.h).
+     [1, eta, 3 eta^2 - 1], with their vector blocks in the frame of the node, in the frame of
+     the side (its flow and thermal speed), and the same in the face frame, Y, by the change of
+     frame with the factors fwd (pkpm_harm_frame_change, gkyl_pkpm_harm_coeffs.h).
      psi holds the transverse modes at the node times the reciprocal of the Jacobian of the
      configuration-space grid of the side there, so that X and Y are the blocks of the plasma.
 
-   pkpm_remap_flux_from_face_<dir>_<c>x1v_ser_p1(wpsi, bck, P, flux)
+   pkpm_remap_flux_from_face_<dir>_<c>x1v_ser_p1(wpsi, rot, bck, P, flux)
      One velocity cell of one side at a transverse node: the projection P of the face-frame flux
      (pkpm_remap_flux_interval_*) taken back to the frame of the side with the factors bck and
      accumulated into the stored surface modes as pkpm_remap_flux_store_* does.
 
-   pkpm_remap_flux_label_<dir>_1v_p2(fc, w_center, dw, X_l, X_r, proj, mom_l, mom_r, speed)
-     The label-paired flux of one velocity cell at a transverse node of a face of direction dir:
-     the flux pkpm_harm_conf_flux of the two sides paired at equal w, each in its own frame (X_l,
+   pkpm_remap_flux_label_1v_p2(fc, w_center, dw, X_l, X_r, proj, mom_l, mom_r, speed)
+     The label-paired flux of one velocity cell at a transverse node of a face: the flux pkpm_harm_conf_flux of the two sides paired at equal w, each in its own frame (X_l,
      X_r of pkpm_remap_flux_to_face_*), at the 3 Gauss-Legendre points of the cell. proj[m*8 + c]
      is its projection on the Legendre modes of the cell (the same for both sides, overwritten)
      and mom_l, mom_r accumulate the moments [M0, M1, M2 of F, M0 of G, M0 of M0_perp (3)] in w of
      the contribution of each side. speed is raised to the speed bounds of the flux at the points
      (the fastest signal in either direction and the spread of the two bounds), from which the
-     updater forms the rates of the face. The kernel does not depend on the configuration-space
-     dimension. */
+     updater forms the rates of the face. The kernel depends neither on the configuration-space
+     dimension nor on the direction of the face. */
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$
 load("core/nodal_operations/nodal_functions.mac")$
@@ -127,10 +136,18 @@ calcPKPMRemapFluxStore(dir, fh, funcNm, cdim) := block(
   ipVars : append(surfCVars, [vv]),
   fact : laxFactorizeBasis(bSurf, if cdim > 1 then surfCVars else [prjdummy], pkV),
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(const double *wpsi, const double *proj, double* GKYL_RESTRICT flux) ~%{ ~%", funcNm),
-  printf(fh, "  // wpsi:  Weight of the transverse node times the transverse modes at the node. ~%"),
-  printf(fh, "  // proj:  Legendre projections in w of the eight blocks at the node: proj[m*8 + c]. ~%"),
+  printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *wpsi, const double *rot, const double *proj,
+  double* GKYL_RESTRICT flux) ~%{ ~%", funcNm),
+  printf(fh, "  // wpsi:  Weight of the transverse node times the area element of the face and the ~%"),
+  printf(fh, "  //        transverse modes at the node. ~%"),
+  printf(fh, "  // rot:   Frame of the node: rot[3*a + i], component i of vector a. ~%"),
+  printf(fh, "  // proj:  Legendre projections in w of the eight blocks at the node, the vector blocks in ~%"),
+  printf(fh, "  //        the frame of the node: proj[m*8 + c]. ~%"),
   printf(fh, "  // flux:  Accumulated surface modes of one side of the face: flux[c*~a + k]. ~%", NK),
+  printf(fh, "  double Z[24]; ~%"),
+  for m : 0 thru 2 do
+    printf(fh, "  pkpm_harm_from_frame(rot, &proj[~a], &Z[~a]); ~%", 8*m, 8*m),
   printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
   printf(fh, "    double *out = &flux[c*~a]; ~%", NK),
   for k : 1 thru NK do (
@@ -141,7 +158,7 @@ calcPKPMRemapFluxStore(dir, fh, funcNm, cdim) := block(
     /* The stored modes are the integrals of the flux against the normalized shapes of the
        factorized surface basis (b_k = coef_k chi psi; laxFactorizeBasis), not the orthonormal
        coefficients, so the store divides by coef_k. */
-    printf(fh, "    out[~a] += ~a*wpsi[~a]*proj[~a + c]; ~%", k-1, float(1/fact[3][k]), a, m*8)
+    printf(fh, "    out[~a] += ~a*wpsi[~a]*Z[~a + c]; ~%", k-1, float(1/fact[3][k]), a, m*8)
   ),
   printf(fh, "  } ~%"),
   printf(fh, "} ~%")
@@ -173,7 +190,7 @@ pkpmRemapFluxSlots : [
 /* The body of the loop over the Gauss-Legendre points of the flux kernel of an interval: the
    blocks of both sides at the point, the flux (stored), its moments and shares. One call of the
    flux function, so that it is inlined. */
-pkpmRemapFluxIntervalFluxPoint(fh, dir) := block([sd, s, k],
+pkpmRemapFluxIntervalFluxPoint(fh) := block([sd, s, k],
   sd : ["l", "r"],
   printf(fh, "    const double wb = mid+ord[g]*half, om = wgt[g]*half; ~%"),
   for s : 1 thru 2 do (
@@ -185,7 +202,7 @@ pkpmRemapFluxIntervalFluxPoint(fh, dir) := block([sd, s, k],
     printf(fh, "      X_~a[c] = Y_~a[c]+Y_~a[8+c]*eta_~a+Y_~a[16+c]*leg2_~a; ~%",
       sd[s], sd[s], sd[s], sd[s], sd[s], sd[s]),
   printf(fh, "    } ~%"),
-  printf(fh, "    pkpm_harm_conf_flux(~a, X_l, X_r, wb, fc, 1, phi_l, phi_r, sb); ~%", dir - 1),
+  printf(fh, "    pkpm_harm_conf_flux(0, X_l, X_r, wb, fc, 1, phi_l, phi_r, sb); ~%"),
   printf(fh, "    double *flux = &flux_pts[8*g]; ~%"),
   printf(fh, "    for (int c = 0; c < 8; ++c) { ~%"),
   printf(fh, "      flux[c] = phi_l[c]+phi_r[c]; ~%"),
@@ -234,8 +251,8 @@ pkpmRemapFluxIntervalRule(fh) := block([],
   printf(fh, "  const double mid = 0.5*(w_up+w_lo), half = 0.5*(w_up-w_lo); ~%")
 )$
 
-/* Name of the flux kernel of the interval kernel funcNm, and of the projection kernel (the same
-   in every direction, defined in the header). */
+/* Name of the flux kernel of the interval kernel funcNm, and of the projection kernel (defined
+   in the header). */
 pkpmRemapFluxIntervalFluxName(funcNm) := ssubst("_interval_flux_", "_interval_", funcNm)$
 pkpmRemapFluxIntervalProjName : "pkpm_remap_flux_interval_proj_1v_p2"$
 
@@ -271,12 +288,12 @@ calcPKPMRemapFluxIntervalProj(fh) := block([n],
   printf(fh, "} ~%")
 )$
 
-/* The interval kernels of a direction, in one file: the flux kernel (the flux at the
+/* The interval kernels, in one file: the flux kernel (the flux at the
    Gauss-Legendre points of the interval, its moments and its shares) and the interval kernel,
    which is the flux kernel followed by the projection onto the cell of each side. A caller that
    owns one of the two cells only (a device thread) calls the flux kernel once per interval and
    the projection kernel for its own cell. */
-calcPKPMRemapFluxInterval(dir, fh, funcNm) := block([fluxNm],
+calcPKPMRemapFluxInterval(fh, funcNm) := block([fluxNm],
   fluxNm : pkpmRemapFluxIntervalFluxName(funcNm),
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
   printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
@@ -297,7 +314,7 @@ calcPKPMRemapFluxInterval(dir, fh, funcNm) := block([fluxNm],
   pkpmRemapFluxIntervalRule(fh),
   printf(fh, "  double X_l[8], X_r[8], phi_l[8], phi_r[8], sb[2]; ~%"),
   printf(fh, "  for (int g = 0; g < 3; ++g) { ~%"),
-  pkpmRemapFluxIntervalFluxPoint(fh, dir),
+  pkpmRemapFluxIntervalFluxPoint(fh),
   printf(fh, "  } ~%"),
   printf(fh, "} ~%~%"),
 
@@ -329,24 +346,29 @@ calcPKPMRemapFluxToFace(fh, funcNm, cdim) := block([na, NT, n, m, a],
   na : 2^(cdim - 1), NT : 3*na, n : pkpmRemapFluxVelNorm,
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
   printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(const double *psi, const double *fwd, const double *G,
-  double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y) ~%{ ~%", funcNm),
-  printf(fh, "  // psi:  Transverse modes at the node. ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *psi, const double *rot, const double *fwd,
+  const double *G, double* GKYL_RESTRICT X, double* GKYL_RESTRICT Y) ~%{ ~%", funcNm),
+  printf(fh, "  // psi:  Transverse modes at the node times the reciprocal of the Jacobian of the ~%"),
+  printf(fh, "  //       configuration-space grid of the side there. ~%"),
+  printf(fh, "  // rot:  Frame of the node: rot[3*a + i], component i of vector a. ~%"),
   printf(fh, "  // fwd:  Factors of the change of frame from the side to the face frame (PKPM_FRAME_*). ~%"),
   printf(fh, "  // G:    Modal traces of the eight blocks of one velocity cell of the side: ~%"),
   printf(fh, "  //       G[c*~a + a*3 + m], a transverse mode, m Legendre mode in w. ~%", NT),
-  printf(fh, "  // X:    Output blocks at the node in the frame of the side, Legendre coefficients in w: ~%"),
-  printf(fh, "  //       X[m*8 + c] of [1, eta, 3 eta^2 - 1]. ~%"),
+  printf(fh, "  // X:    Output blocks at the node in the frame of the side, Legendre coefficients in w, ~%"),
+  printf(fh, "  //       the vector blocks in the frame of the node: X[m*8 + c] of [1, eta, 3 eta^2 - 1]. ~%"),
   printf(fh, "  // Y:    Output blocks at the node in the face frame, Y[m*8 + c]. ~%"),
+  printf(fh, "  double W[24]; ~%"),
   printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
   printf(fh, "    const double *g = &G[c*~a]; ~%", NT),
   for m : 0 thru 2 do (
-    printf(fh, "    X[~a] = ~a*(", if m = 0 then "c" else sconcat(8*m, "+c"), float(n[m + 1])),
+    printf(fh, "    W[~a] = ~a*(", if m = 0 then "c" else sconcat(8*m, "+c"), float(n[m + 1])),
     for a : 0 thru na - 1 do
       printf(fh, "~apsi[~a]*g[~a]", if a > 0 then "+" else "", a, 3*a + m),
     printf(fh, "); ~%")
   ),
   printf(fh, "  } ~%"),
+  for m : 0 thru 2 do
+    printf(fh, "  pkpm_harm_to_frame(rot, &W[~a], &X[~a]); ~%", 8*m, 8*m),
   for m : 0 thru 2 do
     printf(fh, "  pkpm_harm_frame_change(&X[~a], fwd, &Y[~a]); ~%", 8*m, 8*m),
   printf(fh, "} ~%")
@@ -365,16 +387,21 @@ calcPKPMRemapFluxFromFace(dir, fh, funcNm, cdim) := block(
   fact : laxFactorizeBasis(bSurf, if cdim > 1 then surfCVars else [prjdummy], pkV),
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
   printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(const double *wpsi, const double *bck, const double *P,
-  double* GKYL_RESTRICT flux) ~%{ ~%", funcNm),
-  printf(fh, "  // wpsi:  Weight of the transverse node times the transverse modes at the node. ~%"),
+  printf(fh, "GKYL_CU_DH void ~a(const double *wpsi, const double *rot, const double *bck,
+  const double *P, double* GKYL_RESTRICT flux) ~%{ ~%", funcNm),
+  printf(fh, "  // wpsi:  Weight of the transverse node times the area element of the face and the ~%"),
+  printf(fh, "  //        transverse modes at the node. ~%"),
+  printf(fh, "  // rot:   Frame of the node: rot[3*a + i], component i of vector a. ~%"),
   printf(fh, "  // bck:   Factors of the change of frame from the face frame to the side (PKPM_FRAME_*). ~%"),
   printf(fh, "  // P:     Legendre projections in w of the face-frame flux of the eight blocks on the ~%"),
-  printf(fh, "  //        velocity cell of the side at the node: P[m*8 + c]. ~%"),
+  printf(fh, "  //        velocity cell of the side at the node, the vector blocks in the frame of the ~%"),
+  printf(fh, "  //        node: P[m*8 + c]. ~%"),
   printf(fh, "  // flux:  Accumulated surface modes of the side of the face: flux[c*~a + k]. ~%", NK),
-  printf(fh, "  double Z[24]; ~%"),
+  printf(fh, "  double W[24], Z[24]; ~%"),
   for m : 0 thru 2 do
-    printf(fh, "  pkpm_harm_frame_change(&P[~a], bck, &Z[~a]); ~%", 8*m, 8*m),
+    printf(fh, "  pkpm_harm_frame_change(&P[~a], bck, &W[~a]); ~%", 8*m, 8*m),
+  for m : 0 thru 2 do
+    printf(fh, "  pkpm_harm_from_frame(rot, &W[~a], &Z[~a]); ~%", 8*m, 8*m),
   printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
   printf(fh, "    double *out = &flux[c*~a]; ~%", NK),
   for k : 1 thru NK do (
@@ -390,7 +417,7 @@ calcPKPMRemapFluxFromFace(dir, fh, funcNm, cdim) := block(
   printf(fh, "} ~%")
 )$
 
-calcPKPMRemapFluxLabel(dir, fh, funcNm) := block([ords, wgts, n, sd, s, k],
+calcPKPMRemapFluxLabel(fh, funcNm) := block([ords, wgts, n, sd, s, k],
   ords : pkpmRemapFluxOrds, wgts : pkpmRemapFluxWgts, n : pkpmRemapFluxVelNorm, sd : ["l", "r"],
   printf(fh, "#include <gkyl_pkpm_remap_flux_kernels.h> ~%"),
   printf(fh, "#include <gkyl_pkpm_harm_coeffs.h> ~%"),
@@ -428,7 +455,7 @@ calcPKPMRemapFluxLabel(dir, fh, funcNm) := block([ords, wgts, n, sd, s, k],
   for s : 1 thru 2 do
     printf(fh, "      x_~a[c] = X_~a[c]+eta[g]*X_~a[8+c]+leg2[g]*X_~a[16+c]; ~%", sd[s], sd[s], sd[s], sd[s]),
   printf(fh, "    } ~%"),
-  printf(fh, "    pkpm_harm_conf_flux(~a, x_l, x_r, wq, fc, 1, phi_l, phi_r, sb); ~%", dir - 1),
+  printf(fh, "    pkpm_harm_conf_flux(0, x_l, x_r, wq, fc, 1, phi_l, phi_r, sb); ~%"),
   printf(fh, "    speed[0] = fmax(speed[0], fmax(-sb[0], sb[1])); ~%"),
   printf(fh, "    speed[1] = fmax(speed[1], sb[1]-sb[0]); ~%"),
   printf(fh, "    for (int c = 0; c < 8; ++c) { ~%"),
