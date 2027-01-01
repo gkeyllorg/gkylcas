@@ -1,109 +1,175 @@
 /* pkpm-fluid-vol.mac --------------------------------------------------------------
    Volume kernel of the fluid system [rho, M, E] of the factored, energy-constrained
-   (p=1) PKPM solver:
+   (p=1) PKPM solver, on the computational grid:
 
-     integral( d_d phi M_d ),
-     integral( d_d phi ( M_i u_d + P_id ) ),
-       P_id = p_perp delta_id + (p_par - p_perp) b_i b_d + s_i b_d + b_i s_d,
-     integral( d_d phi ( u_d E + P_id u_i + q_d ) ),   q_d = b_d (q_par + 2 q_perp)/2 + r_d,
+     integral( d_d phi  e^d . M ),
+     integral( d_d phi ( M_i u^d + (P . e^d)_i ) ),
+       P . e^d = p_perp e^d + (p_par - p_perp) b b^d + s b^d + b (e^d . s),
+     integral( d_d phi ( u^d (E + p_perp) + ((p_par - p_perp) u.b + u.s) b^d + u.b (e^d . s) + q^d ) ),
+       q^d = b^d (q_par + 2 q_perp)/2 + e^d . r,
 
-   the pressure tensor and heat flux of the moment map of the kinetic flux of the eight blocks:
+   the flux of each equation contracted with the dual vector e^d of grid direction d, with the
+   pressure tensor and heat flux of the moment map of the kinetic flux of the eight blocks:
    s = rho xi^2 int w M0_perp dw is the parallel-perpendicular stress and
-   r = rho xi^3 int (w^2 M0_perp/2 + N_perp) dw the perpendicular heat flux. Integrated exactly
-   from the modal factors (the evolved [rho, M, E], the nodal flow u, the kinetic coupling moments
-   [p_par, p_perp, q_par, q_perp, s (3), r (3)] formed by the caller from the density, the thermal
-   speed and the normalized moments, and the unit vector b, all p=1): no product is projected onto
-   p=1 before the contraction. Returns the center-cell CFL estimate
-   sum_d (2p+1)/2 dx1_d |u_d| (the face kernels add the acoustic speed bound). */
+   r = rho xi^3 int (w^2 M0_perp/2 + N_perp) dw the perpendicular heat flux. d_d is the derivative
+   along the coordinates of the grid, u^d and b^d are the components of the flow and of the field
+   direction along the dual vectors (the p=1 interpolants of their node values, the arrays of the
+   streaming of the blocks), and e^d is the p=1 interpolant of the dual vector; with the state and
+   the moments times the Jacobian of the grid the terms are the divergence on any map.
+   Every factor is a p=1 field (the evolved [rho, M, E], the nodal flow u, the kinetic coupling
+   moments [p_par, p_perp, q_par, q_perp, s (3), r (3)] formed by the caller, the unit vector b,
+   u^d, b^d, e^d) and no product is projected onto p=1 before the contraction: the flux, a
+   polynomial of degree D per direction (computed here from the definitions), is evaluated at
+   Gauss-Legendre nodes, N per direction with 2 N - 1 >= D + 1, which integrate it against the
+   gradient of the test functions exactly. Returns the center-cell CFL estimate
+   sum_d (2p+1)/2 dx1_d |u^d| (the face kernels add the acoustic speed bound). */
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$
+load("core/nodal_operations/quadrature_functions.mac")$
 load("pkpm/pkpm/pkpm-cas-util.mac")$
+load("pkpm/pkpm/pkpm-nodal.mac")$
 load(stringproc)$
 fpprec : 24$
 
-cvars : [x, y, z]$
-dx1s : [dx10, dx11, dx12]$
+/* The pointwise definitions [name, expression] shared by the directions, those of one direction
+   (in the dual vector ed, the components bd and ud), and the fluxes of [rho, M (3), E] through
+   that direction. */
+pkpmFluidVolPointwise() := block([defs, ddefs, flux],
+  defs : append(
+    [[dp, ppar - pperp]],
+    makelist([concat(T, i), dp*concat(b, i) + concat(s, i)], i, 0, 2),
+    [[ub, sum(concat(u, i)*concat(b, i), i, 0, 2)],
+     [uT, sum(concat(u, i)*concat(T, i), i, 0, 2)],
+     [hq, 0.5*qpar + qperp]]),
+  ddefs : [[sd, sum(concat(s, i)*concat(ed, i), i, 0, 2)], [rd, sum(concat(r, i)*concat(ed, i), i, 0, 2)]],
+  flux : append(
+    [sum(concat(M, i)*concat(ed, i), i, 0, 2)],
+    makelist(concat(M, i)*ud + pperp*concat(ed, i) + concat(T, i)*bd + concat(b, i)*sd, i, 0, 2),
+    [ud*(En + pperp) + (uT + hq)*bd + ub*sd + rd]),
+  [defs, ddefs, flux]
+)$
+
+/* The largest polynomial degree in one direction of the fluxes: every field has degree 1. */
+pkpmFluidVolDegree(defs, ddefs, flux) := block([flds, zsub, nmsub, e],
+  flds : append([ppar, pperp, qpar, qperp, En, bd, ud],
+    flatten(makelist([concat(s, i), concat(r, i), concat(b, i), concat(u, i), concat(M, i), concat(ed, i)], i, 0, 2))),
+  zsub : makelist(f = (1 + zz), f, flds),
+  nmsub : [],
+  for e in append(defs, ddefs) do
+    nmsub : endcons(e[1] = expand(subst(nmsub, subst(zsub, e[2]))), nmsub),
+  lmax(makelist(hipow(expand(subst(nmsub, subst(zsub, e))), zz), e, flux))
+)$
 
 calcPKPMFluidVol(fh, funcNm, cdim) := block(
-  [varsC, bC, NC, E_e, ppar_e, pperp_e, qpar_e, qperp_e, b_e, u_e, M_e, P_e, q_e, s_e, r_e, i, j, d,
-   vol, cflPt, umid],
+  [varsC, bC, NC, defs, ddefs, flux, D, NQ, xw, x1, w1, NN, sOf, P1, srcs, dsrcs, f, e, q, dd, d, c,
+   bexpr, nfac, sm, gk, gexpr],
 
   kill(varsC, bC),
   [varsC, bC] : loadBasis("ser", cdim, 1),
   NC : length(bC),
+  [defs, ddefs, flux] : pkpmFluidVolPointwise(),
+  D : pkpmFluidVolDegree(defs, ddefs, flux),
+  NQ : ceiling((D + 2)/2),
+  xw : gaussOrdWeight1D(NQ), x1 : float(xw[1]), w1 : float(xw[2]),
+  NN : NQ^cdim,
+  sOf : pkpmP1PatternIndex(varsC, bC),
+  P1 : lambda([s, x], if s = 0 then 1/sqrt(2) else sqrt(3/2)*x),
+  /* the field sources [symbol, array, offset]: those shared by the directions, and those of
+     direction d */
+  srcs : append(
+    [[ppar, "vlasov_pkpm_moms", 0], [pperp, "vlasov_pkpm_moms", NC], [qpar, "vlasov_pkpm_moms", 2*NC],
+     [qperp, "vlasov_pkpm_moms", 3*NC]],
+    makelist([concat(s, i), "vlasov_pkpm_moms", (4 + i)*NC], i, 0, 2),
+    makelist([concat(r, i), "vlasov_pkpm_moms", (7 + i)*NC], i, 0, 2),
+    makelist([concat(b, i), "bvar", i*NC], i, 0, 2),
+    makelist([concat(u, i), "u", i*NC], i, 0, 2),
+    makelist([concat(M, i), "fluid", (1 + i)*NC], i, 0, 2),
+    [[En, "fluid", 4*NC]]),
+  dsrcs : lambda([d], append(
+    makelist([concat(ed, i), "dual", (3*d + i)*NC], i, 0, 2),
+    [[bd, "b_contra", d*NC], [ud, "u_contra", d*NC]])),
 
   printf(fh, "#include <gkyl_pkpm_fluid_kernels.h> ~%"),
-  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *jacob_pos,
-  const double *vlasov_pkpm_moms, const double *bvar, const double *u, const double *fluid,
-  double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *dual,
+  const double *vlasov_pkpm_moms, const double *bvar, const double *b_contra, const double *u,
+  const double *u_contra, const double *fluid, double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]:          Cell-center coordinates (computational). ~%"),
   printf(fh, "  // dxv[NDIM]:        Cell spacing (computational). ~%"),
-  printf(fh, "  // jacob_pos:        Position-map Jacobian per configuration direction (cdim blocks of 2 equal ~%"),
-  printf(fh, "  //                   entries); the divergence in direction d carries 1/J_d. ~%"),
+  printf(fh, "  // dual:             Dual vectors of the grid, [e^d_x, e^d_y, e^d_z] per direction d. ~%"),
   printf(fh, "  // vlasov_pkpm_moms: Jacobian-weighted kinetic coupling moments J [p_par, p_perp, q_par, q_perp, ~%"),
   printf(fh, "  //                   s (x, y, z), r (x, y, z)]: s the parallel-perpendicular stress, r the ~%"),
   printf(fh, "  //                   perpendicular heat flux. ~%"),
   printf(fh, "  // bvar:             Magnetic field unit vector [bx, by, bz]. ~%"),
+  printf(fh, "  // b_contra:         Components of b along the dual vectors, e^d . b (~a expansions). ~%", cdim),
   printf(fh, "  // u:                Flow velocity [ux, uy, uz]. ~%"),
+  printf(fh, "  // u_contra:         Components of u along the dual vectors, e^d . u (~a expansions). ~%", cdim),
   printf(fh, "  // fluid:            Evolved Jacobian-weighted fluid state J [rho, rho ux, rho uy, rho uz, E]. ~%"),
   printf(fh, "  // out:              Incremented increment of the evolved J [rho, rho ux, rho uy, rho uz, E]. ~%"),
-  for d : 1 thru cdim do
-    printf(fh, "  const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
-  printf(fh, "  const double *ppar = &vlasov_pkpm_moms[~a]; ~%", 0*NC),
-  printf(fh, "  const double *pperp = &vlasov_pkpm_moms[~a]; ~%", 1*NC),
-  printf(fh, "  const double *qpar = &vlasov_pkpm_moms[~a]; ~%", 2*NC),
-  printf(fh, "  const double *qperp = &vlasov_pkpm_moms[~a]; ~%", 3*NC),
-  for i : 1 thru 3 do (
-    printf(fh, "  const double *s~a = &vlasov_pkpm_moms[~a]; ~%", cvars[i], (3+i)*NC),
-    printf(fh, "  const double *r~a = &vlasov_pkpm_moms[~a]; ~%", cvars[i], (6+i)*NC)
+  printf(fh, "  // The fluxes have degree <= ~a per direction: ~a Gauss-Legendre nodes per direction integrate them ~%", D, NQ),
+  printf(fh, "  // against the gradients of the test functions exactly. ~%"),
+  printf(fh, "  const double fv_dx1[~a] = {~{~a~^, ~}}; ~%", cdim, makelist(sconcat("2.0/dxv[", d, "]"), d, 0, cdim - 1)),
+  printf(fh, "  const double fv_ph[~a] = {~{~a~^, ~}}; // Phat_1 = sqrt(3/2) x at the nodes ~%", NQ,
+    makelist(float(P1(1, x1[i])), i, 1, NQ)),
+  printf(fh, "  const double fv_wq[~a] = {~{~a~^, ~}}; // weights of the nodes ~%", NQ, w1),
+  printf(fh, "  for (int fv_n = 0; fv_n < ~a; ++fv_n) { ~%", NN),
+  for dd : 0 thru cdim - 1 do
+    printf(fh, "    const int fv_i~a = ~a; ~%", dd,
+      if cdim = 1 then "fv_n" else if dd = 0 then sconcat("fv_n % ", NQ)
+      else if dd = cdim - 1 then sconcat("fv_n / ", NQ^dd) else sconcat("(fv_n / ", NQ^dd, ") % ", NQ)),
+  printf(fh, "    const double fv_wt = ~a; ~%",
+    simplode(makelist(sconcat("fv_wq[fv_i", dd, "]"), dd, 0, cdim - 1), "*")),
+  /* the p=1 basis at the node: pattern q (bit dd: the factor Phat_1 in direction dd) is basis
+     function sOf[q + 1] */
+  printf(fh, "    // the p=1 basis at the node ~%"),
+  for q : 0 thru 2^cdim - 1 do (
+    bexpr : [], nfac : 0,
+    for dd : 0 thru cdim - 1 do
+      if mod(floor(q/2^dd), 2) = 1 then bexpr : endcons(sconcat("fv_ph[fv_i", dd, "]"), bexpr)
+      else nfac : nfac + 1,
+    if nfac > 0 then bexpr : cons(string(float(P1(0, 0)^nfac)), bexpr),
+    printf(fh, "    const double fv_b~a = ~a; ~%", sOf[q + 1], simplode(bexpr, "*"))
   ),
-  printf(fh, "  const double *E = &fluid[~a]; ~%", 4*NC),
-  for i : 1 thru 3 do (
-    printf(fh, "  const double *b~a = &bvar[~a]; ~%", cvars[i], (i-1)*NC),
-    printf(fh, "  const double *u~a = &u[~a]; ~%", cvars[i], (i-1)*NC),
-    printf(fh, "  const double *M~a = &fluid[~a]; ~%", cvars[i], i*NC),
-    printf(fh, "  double *out~a = &out[~a]; ~%", i, i*NC)
+  printf(fh, "    // the fields at the node ~%"),
+  for f in srcs do (
+    sm : simplode(makelist(sconcat("fv_b", j, "*", f[2], "[", f[3] + j, "]"), j, 0, NC - 1), "+"),
+    printf(fh, "    const double ~a = ~a; ~%", f[1], sm)
   ),
-  printf(fh, "  double *out0 = &out[~a]; ~%", 0*NC),
-  printf(fh, "  double *out4 = &out[~a]; ~%", 4*NC),
+  printf(fh, "    // the pointwise definitions ~%"),
+  for e in defs do printf(fh, "    const double ~a = ~a; ~%", e[1], string(e[2])),
+  for d : 0 thru cdim - 1 do (
+    printf(fh, "    { // the fluxes through direction ~a and their contraction with the test-function gradients ~%", d),
+    for f in dsrcs(d) do (
+      sm : simplode(makelist(sconcat("fv_b", j, "*", f[2], "[", f[3] + j, "]"), j, 0, NC - 1), "+"),
+      printf(fh, "      const double ~a = ~a; ~%", f[1], sm)
+    ),
+    for e in ddefs do printf(fh, "      const double ~a = ~a; ~%", e[1], string(e[2])),
+    for c : 1 thru 5 do printf(fh, "      const double fv_f~a = ~a; ~%", c - 1, string(flux[c])),
+    /* the gradient along direction d of the test functions with the factor Phat_1 there, times
+       the weight of the node and 2/dx_d */
+    gk : [],
+    for q : 0 thru 2^cdim - 1 do
+      if mod(floor(q/2^d), 2) = 1 then (
+        gexpr : [], nfac : 0,
+        for dd : 0 thru cdim - 1 do
+          if dd # d then (
+            if mod(floor(q/2^dd), 2) = 1 then gexpr : endcons(sconcat("fv_ph[fv_i", dd, "]"), gexpr)
+            else nfac : nfac + 1
+          ),
+        gexpr : cons(string(float(sqrt(3/2)*P1(0, 0)^nfac)), gexpr),
+        printf(fh, "      const double fv_g~a = fv_dx1[~a]*fv_wt*~a; ~%", sOf[q + 1], d, simplode(gexpr, "*")),
+        gk : endcons(sOf[q + 1], gk)
+      ),
+    for c : 0 thru 4 do
+      for k in gk do printf(fh, "      out[~a] += fv_g~a*fv_f~a; ~%", c*NC + k, k, c),
+    printf(fh, "    } ~%")
+  ),
+  printf(fh, "  } ~%"),
   printf(fh, " ~%"),
 
-  E_e : doExpand1(E, bC),
-  ppar_e : doExpand1(ppar, bC),
-  pperp_e : doExpand1(pperp, bC),
-  qpar_e : doExpand1(qpar, bC),
-  qperp_e : doExpand1(qperp, bC),
-  b_e : [doExpand1(bx, bC), doExpand1(by, bC), doExpand1(bz, bC)],
-  u_e : [doExpand1(ux, bC), doExpand1(uy, bC), doExpand1(uz, bC)],
-  M_e : [doExpand1(Mx, bC), doExpand1(My, bC), doExpand1(Mz, bC)],
-  s_e : [doExpand1(sx, bC), doExpand1(sy, bC), doExpand1(sz, bC)],
-  r_e : [doExpand1(rx, bC), doExpand1(ry, bC), doExpand1(rz, bC)],
-  P_e : makelist(makelist((ppar_e - pperp_e)*b_e[i]*b_e[j] + (if i = j then pperp_e else 0)
-    + s_e[i]*b_e[j] + b_e[i]*s_e[j], j, 1, 3), i, 1, 3),
-  q_e : makelist(b_e[d]*(qpar_e + 2*qperp_e)/2 + r_e[d], d, 1, 3),
-
-  vol : 0,
-  for d : 1 thru cdim do
-    vol : vol + dx1s[d]*calcInnerProdList(varsC, 1, diff(bC, varsC[d]), M_e[d]),
-  pkpmWriteIncrExprs(fh, out0, vol, [dx10, dx11, dx12]),
-  for i : 1 thru 3 do (
-    vol : 0,
-    for d : 1 thru cdim do
-      vol : vol + dx1s[d]*calcInnerProdList(varsC, 1, diff(bC, varsC[d]), M_e[i]*u_e[d] + P_e[i][d]),
-    pkpmWriteIncrExprs(fh, concat(out, i), vol, [dx10, dx11, dx12])
-  ),
-  vol : 0,
-  for d : 1 thru cdim do
-    vol : vol + dx1s[d]*calcInnerProdList(varsC, 1, diff(bC, varsC[d]), u_e[d]*E_e + sum(P_e[i][d]*u_e[i], i, 1, 3) + q_e[d]),
-  pkpmWriteIncrExprs(fh, out4, vol, [dx10, dx11, dx12]),
-  printf(fh, " ~%"),
-
-  cflPt : makelist(varsC[d] = 0, d, 1, cdim),
   printf(fh, "  double cflFreq_mid = 0.0; ~%"),
-  for d : 1 thru cdim do (
-    umid : float(expand(subst(cflPt, u_e[d]))),
-    printf(fh, "  cflFreq_mid += 1.5*dx1~a*fabs(~a); ~%", d-1, umid)
-  ),
+  for d : 0 thru cdim - 1 do
+    printf(fh, "  cflFreq_mid += 1.5*fv_dx1[~a]*fabs(~a*u_contra[~a]); ~%", d, float(P1(0, 0)^cdim), d*NC),
   printf(fh, "  return cflFreq_mid; ~%"),
-  printf(fh, "} ~%")
+  printf(fh, "} ~%"),
+  [D, NQ]
 )$

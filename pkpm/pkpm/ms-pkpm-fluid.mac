@@ -32,9 +32,9 @@ printf(fh, "EXTERN_C_BEG ~%")$
 printf(fh, "~%")$
 deco : "GKYL_CU_DH "$
 for c : 1 thru 3 do (
-  printf(fh, "~adouble pkpm_fluid_vol_~ax_ser_p1(const double *w, const double *dxv, const double *jacob_pos,
-  const double *vlasov_pkpm_moms, const double *bvar, const double *u, const double *fluid,
-  double* GKYL_RESTRICT out); ~%", deco, c),
+  printf(fh, "~adouble pkpm_fluid_vol_~ax_ser_p1(const double *w, const double *dxv, const double *dual,
+  const double *vlasov_pkpm_moms, const double *bvar, const double *b_contra, const double *u,
+  const double *u_contra, const double *fluid, double* GKYL_RESTRICT out); ~%", deco, c),
   for d : 1 thru c do (
     printf(fh, "~adouble pkpm_fluid_surf~a_~ax_ser_p1(const double *w, const double *dxv,
   const double *flux_l, const double *flux_r, double* GKYL_RESTRICT out); ~%", deco, cvarsStr[d], c)
