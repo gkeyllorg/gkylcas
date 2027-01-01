@@ -17,8 +17,8 @@ printf(fh, "~%")$
 
 deco : "GKYL_CU_DH "$
 for c : 1 thru 3 do (
-  printf(fh, "~adouble pkpm_kinetic_conf_vol_~ax1v_ser_p1(const double *w, const double *dxv, const double *vmap, const double *jacob_pos,
-  const double *bvar, const double *u, const double *xi, const double *f, double* GKYL_RESTRICT out); ~%", deco, c),
+  printf(fh, "~adouble pkpm_kinetic_conf_vol_~ax1v_ser_p1(const double *w, const double *dxv, const double *vmap, const double *b_contra,
+  const double *u_contra, const double *xi, const double *f, double* GKYL_RESTRICT out); ~%", deco, c),
   printf(fh, "~aint pkpm_dist_normalize_~ax1v_ser_p1(const double *nmoms, const double *f, double* GKYL_RESTRICT fbar); ~%", deco, c),
   printf(fh, "~avoid pkpm_dist_transverse_~ax1v_ser_p1(const double *bvar, double* GKYL_RESTRICT f); ~%", deco, c),
   printf(fh, "~avoid pkpm_harm_exp_to_nodes_~ax1v_ser_p1(const double *f, double* GKYL_RESTRICT fn); ~%", deco, c),

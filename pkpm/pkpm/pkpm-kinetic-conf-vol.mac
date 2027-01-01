@@ -6,6 +6,10 @@
 
      streaming      integral( d_x phi . (xi w b + u) X )    (all eight blocks X, all conf directions)
 
+   on the computational grid: d_x is the derivative along the coordinates of the grid, and b, u are
+   the components of the field direction and of the flow along the dual vectors of the grid,
+   e^d . b and e^d . u (the p=1 interpolants of their node values), so that with X the blocks
+   times the Jacobian of the grid the term is the streaming on any map. It is
    integrated exactly: xi b_d, a product of two p=1 fields, is formed once per cell in the tensor
    basis of degree <= 2 that contains it exactly (as the Vlasov kernels form their alpha), and the
    streaming of each block is then bilinear in it, u and X (one generated helper for all eight).
@@ -48,9 +52,8 @@ calcPKPMKineticConfVol(fh, funcNm, cdim) := block(
     printf(fh, "  const double dx1~a = dx1[~a]; ~%", d-1, d-1),
   for d : 1 thru cdim do
     printf(fh, "  const double *xb~a = &xb[~a]; ~%", cvars[d], (d-1)*n2),
-  printf(fh, "  const double *ux = &u[~a]; ~%", 0*NC),
-  printf(fh, "  const double *uy = &u[~a]; ~%", 1*NC),
-  printf(fh, "  const double *uz = &u[~a]; ~%", 2*NC),
+  for d : 1 thru cdim do
+    printf(fh, "  const double *u~a = &u[~a]; ~%", cvars[d], (d-1)*NC),
   vTrans : vx*dvpar/2 + wvpar,
   xb_e : makelist(doExpand1(concat(xb, cvars[d]), b2), d, 1, cdim),
   u_e : [doExpand1(ux, pkbC), doExpand1(uy, pkbC), doExpand1(uz, pkbC)],
@@ -63,25 +66,24 @@ calcPKPMKineticConfVol(fh, funcNm, cdim) := block(
   printf(fh, "} ~%~%"),
 
   printf(fh, "GKYL_CU_DH double ~a(const double *w, const double *dxv, const double *vmap,
-  const double *jacob_pos, const double *bvar, const double *u, const double *xi, const double *f,
+  const double *b_contra, const double *u_contra, const double *xi, const double *f,
   double* GKYL_RESTRICT out) ~%{ ~%", funcNm),
   printf(fh, "  // w[NDIM]:      Cell-center coordinates (computational). ~%"),
   printf(fh, "  // dxv[NDIM]:    Cell spacing (computational). ~%"),
   printf(fh, "  // vmap:         Velocity map of the cell (linear: w = vmap[0]/sqrt(2) + sqrt(3/2) vmap[1] eta). ~%"),
-  printf(fh, "  // jacob_pos:    Position-map Jacobian per configuration direction (cdim blocks of 2 equal ~%"),
-  printf(fh, "  //               entries); the streaming divergence in direction d carries 1/J_d. ~%"),
-  printf(fh, "  // bvar:         Magnetic field unit vector [bx, by, bz]. ~%"),
-  printf(fh, "  // u:            Flow velocity [ux, uy, uz]. ~%"),
+  printf(fh, "  // b_contra:     Components of the magnetic field unit vector along the dual vectors of the ~%"),
+  printf(fh, "  //               grid, e^d . b (~a expansions). ~%", cdim),
+  printf(fh, "  // u_contra:     Components of the flow velocity along the dual vectors of the grid, ~%"),
+  printf(fh, "  //               e^d . u (~a expansions). ~%", cdim),
   printf(fh, "  // xi:           Thermal speed [xi, xi^2, p] (the first expansion is used). ~%"),
   printf(fh, "  // f:            Input Jacobian-weighted normalized distributions J [F, G, M0_perp, N_perp]. ~%"),
   printf(fh, "  // out:          Incremented output for J [F, G, M0_perp, N_perp]. ~%"),
   printf(fh, "  // Returns 0 (the streaming speeds are accumulated by the surface-flux updaters). ~%"),
   printf(fh, "  double dx1[~a]; ~%", cdim),
   for d : 1 thru cdim do
-    printf(fh, "  dx1[~a] = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", d-1, d-1, 2*(d-1)),
-  printf(fh, "  const double *bx = &bvar[~a]; ~%", 0*NC),
-  printf(fh, "  const double *by = &bvar[~a]; ~%", 1*NC),
-  printf(fh, "  const double *bz = &bvar[~a]; ~%", 2*NC),
+    printf(fh, "  dx1[~a] = 2.0/dxv[~a]; ~%", d-1, d-1),
+  for d : 1 thru cdim do
+    printf(fh, "  const double *b~a = &b_contra[~a]; ~%", cvars[d], (d-1)*NC),
   printf(fh, "  const double *xi_1 = &xi[~a]; ~%", 0*NC),
   b_e : [doExpand1(bx, pkbC), doExpand1(by, pkbC), doExpand1(bz, pkbC)],
   xi_e : doExpand1(xi_1, pkbC),
@@ -94,7 +96,7 @@ calcPKPMKineticConfVol(fh, funcNm, cdim) := block(
   ),
   printf(fh, "  const double wvpar = ~a*vmap[0], dvpar = ~a*vmap[1]; ~%", float(1/sqrt(2)), float(sqrt(6))),
   printf(fh, "  for (int c = 0; c < 8; ++c) { ~%"),
-  printf(fh, "    ~a_block(dx1, wvpar, dvpar, xb, u, &f[c*~a], &out[c*~a]); ~%", funcNm, NP, NP),
+  printf(fh, "    ~a_block(dx1, wvpar, dvpar, xb, u_contra, &f[c*~a], &out[c*~a]); ~%", funcNm, NP, NP),
   printf(fh, "  } ~%"),
   printf(fh, "  return 0.0; ~%"),
   printf(fh, "} ~%")
