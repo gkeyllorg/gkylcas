@@ -32,7 +32,9 @@ fpprec : 24$
 /* The field symbols of pkpmHarmPointwise. */
 pkpmHarmFields(cdim) := append([b0, b1, b2, u0, u1, u2, d0, d1, d2, qB0, qB1, qB2, th, xi],
   flatten(makelist(makelist([concat(gu, c, "_", a), concat(gb, c, "_", a)], a, 0, 2), c, 0, cdim-1)),
-  makelist(concat(gx, c), c, 0, cdim-1), makelist(concat(gl, c), c, 0, cdim-1))$
+  makelist(concat(gx, c), c, 0, cdim-1), makelist(concat(gl, c), c, 0, cdim-1),
+  flatten(makelist(makelist(concat(ed, c, "_", a), a, 0, 2), c, 0, cdim-1)),
+  makelist(concat(bc, c), c, 0, cdim-1))$
 
 /* Polynomial degree in one direction of each expression: every field has degree 1, the named
    intermediates carry the degree polynomial of their definition. */
@@ -90,15 +92,20 @@ calcPKPMHarmNode(fh, funcNm, tabNm, cdim) := block(
           [concat(gb, c, "_", a), "grad_b", (c*3 + a)*NC]]),
       glst),
     makelist([concat(gx, c), "grad_xi", (c*3)*NC], c, 0, cdim-1),
-    makelist([concat(gl, c), "grad_ln_n", c*NC], c, 0, cdim-1)),
+    makelist([concat(gl, c), "grad_ln_n", c*NC], c, 0, cdim-1),
+    apply(append, makelist(makelist([concat(ed, c, "_", a), "dual", (c*3 + a)*NC], a, 0, 2), c, 0, cdim-1)),
+    makelist([concat(bc, c), "b_contra", c*NC], c, 0, cdim-1)),
   NF : length(srcs),
 
   printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%~%"),
-  printf(fh, "GKYL_CU_DH void ~a(double qbym, const double *bvar, const double *grad_b, const double *u,
-  const double *grad_u, const double *xi, const double *grad_xi, const double *grad_ln_n, const double *theta,
-  const double *dtb, const double *em, int node, double* GKYL_RESTRICT c, double* GKYL_RESTRICT wn) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(double qbym, const double *dual, const double *bvar, const double *b_contra,
+  const double *grad_b, const double *u, const double *grad_u, const double *xi, const double *grad_xi,
+  const double *grad_ln_n, const double *theta, const double *dtb, const double *em, int node,
+  double* GKYL_RESTRICT c, double* GKYL_RESTRICT wn) ~%{ ~%", funcNm),
   printf(fh, "  // qbym:      Charge to mass ratio (the gyration entries qbym B). ~%"),
+  printf(fh, "  // dual:      Dual vectors of the grid, [e^d_x, e^d_y, e^d_z] per direction d. ~%"),
   printf(fh, "  // bvar:      Magnetic field unit vector [bx, by, bz]. ~%"),
+  printf(fh, "  // b_contra:  Components of b along the dual vectors, cdim expansions. ~%"),
   printf(fh, "  // grad_b:    Weak gradient of b, [d_i bx, d_i by, d_i bz] per direction i. ~%"),
   printf(fh, "  // u:         Flow velocity [ux, uy, uz]. ~%"),
   printf(fh, "  // grad_u:    Gradient of u of the sources (in-cell, plus the blended face lift), [d_i ux, d_i uy, d_i uz] per direction i. ~%"),

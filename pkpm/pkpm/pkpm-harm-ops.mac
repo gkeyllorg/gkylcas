@@ -18,9 +18,14 @@
                    - b C.N
    The gyration (q/m) (v x B) of M0_perp and N_perp is kept as three entries qbym B_e (p=1, so
    exactly representable) applied with signs and excluded from the source-rate estimate; the
-   configuration-flux couplings of the streaming of the first harmonic are 11 entries per
-   configuration direction d (w independent): q = 0 F <- M0_d, 1 G <- N_d, 2 + a M0_a <- G,
-   5 + a N_a <- G, 8 + a N_a <- F. */
+   configuration-flux couplings of the streaming of the first harmonic are pkpmHarmNumCf = 15
+   entries per direction d of the grid (w independent), with e^d the dual vector of the direction
+   and b^d = e^d.b: q = j F <- M0_j (xi e^d_j), 3 + j G <- N_j (xi e^d_j),
+   6 + a M0_a <- G (xi (e^d_a - b_a b^d)), 9 + a N_a <- G, 12 + a N_a <- F (4 theta and
+   -2 theta^2 times it). */
+
+/* Configuration-flux couplings per direction of the grid. */
+pkpmHarmNumCf : 15$
 
 /* The entries [o, i, kind, j] in their stored order. */
 pkpmHarmEntries() := block([terms, ents, a, c, b, j, t],
@@ -57,15 +62,16 @@ pkpmHarmGyration() := block([items, a, c1, c2, blk],
   items
 )$
 
-/* The configuration-flux coupling q of direction d as [o, i]. */
-pkpmHarmConfCoupling(d, q) :=
-  if q = 0 then [0, 2+d] else if q = 1 then [1, 5+d] else if q < 8 then [q, 1] else [q-3, 0]$
+/* The configuration-flux coupling q of a direction as [o, i]. */
+pkpmHarmConfCoupling(q) :=
+  if q < 3 then [0, 2+q] else if q < 6 then [1, 2+q] else if q < 12 then [q-4, 1] else [q-7, 0]$
 
 /* Pointwise definitions of every stored coefficient at a configuration point, from the values
    there of the precomputed p=1 fields (every quotient of the solver is one of these: b, u, xi,
    theta, grad ln n, d_t B/|B|; the gradients are the weak ones). Field symbols: b0..b2, u0..u2,
    d0..d2 (d_t B/|B|), qB0..qB2 (qbym B), th (theta), xi, gu<c>_<a> = d_c u_a, gb<c>_<a> = d_c b_a,
-   gx<c> = d_c xi, gl<c> = d_c ln n (c < cdim). Returns [defs, ents, gyr, cf]: defs the named
+   gx<c> = d_c xi, gl<c> = d_c ln n, ed<c>_<a> = e^c_a (the dual vector of direction c of the
+   grid), bc<c> = b^c (the component of b along it) (c < cdim). Returns [defs, ents, gyr, cf]: defs the named
    intermediates [symbol, expression] in order (each expression uses fields and earlier names),
    ents the expression of every entry of pkpmHarmEntries(), gyr the three gyration entries and
    cf the configuration-flux couplings cf[d][q]. */
@@ -154,10 +160,11 @@ pkpmHarmPointwise(cdim) := block(
       ))),
   ents : makelist(ex(e[1], e[2], e[3], e[4]), e, pkpmHarmEntries()),
   gyr : [qB0, qB1, qB2],
-  /* xi (e_d - b b_d)_a, 4 theta and -2 theta^2 times it */
-  cf : makelist(block([pa],
-      pa : makelist(xi*((if a = d then 1 else 0) - bv[a+1]*bv[d+1]), a, 0, 2),
-      append([xi, xi], pa, makelist(4*th*pa[a+1], a, 0, 2), makelist(-2*th^2*pa[a+1], a, 0, 2))), d, 0, cdim-1),
+  /* xi e^d, and xi (e^d - b b^d)_a, 4 theta and -2 theta^2 times it */
+  cf : makelist(block([ev, pa],
+      ev : makelist(xi*concat(ed, d, "_", a), a, 0, 2),
+      pa : makelist(xi*(concat(ed, d, "_", a) - bv[a+1]*concat(bc, d)), a, 0, 2),
+      append(ev, ev, pa, makelist(4*th*pa[a+1], a, 0, 2), makelist(-2*th^2*pa[a+1], a, 0, 2))), d, 0, cdim-1),
   [defs, ents, gyr, cf]
 )$
 

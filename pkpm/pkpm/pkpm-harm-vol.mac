@@ -6,13 +6,14 @@
      kind 0 (source):  out_o += integral( phi c w^j U_i )
      kind 1 (w flux):  out_o += integral( d_w phi c w^j U_i )
    the gyration out_a += sign qbym B_e U_c (entries qbym B_e), and the configuration-flux
-   couplings out_o += integral( d_d phi cf_{d,q} U_i )/J_d. Everything is exact.
+   couplings out_o += integral( d_d phi cf_{d,q} U_i ), d_d the derivative along direction d of
+   the grid (the coefficients hold the dual vectors). Everything is exact.
 
    Two kernels, factorized like the w factors of the Vlasov kernels. The phase basis is (p=1
    configuration basis) x (orthonormal Legendre in w):
    - pkpm_harm_mat_<c>x_ser_p1, per entry of the stored operator of a configuration cell: the
      entry contracted with the configuration triples int phi_m Q_k phi_l (int d_d phi_m Q_k phi_l
-     / (dx_d J_d / 2) for the couplings), its nc x nc matrix (one call per entry, so the threads of
+     / (dx_d / 2) for the couplings), its nc x nc matrix (one call per entry, so the threads of
      a GPU block form the matrices of their configuration cell together);
    - pkpm_harm_vol_<c>x1v_ser_p1, per phase cell: with w = w_c + (dv/2) eta each input block is
      contracted once with the w tables int P_m (w_c + dv eta/2)^j P_l and (2/dv) int P_m' (...)^j P_l
@@ -62,9 +63,9 @@ pkpmHarmPattern(tr, NC) := block([nz, t],
 )$
 
 /* Per entry e of the stored operator of a configuration cell: mat[e][mc][lc] = sum_k int phi_mc
-   Q_k phi_lc ho[e][k] for the entries and the gyration, and (2/(dx_d J_d)) sum_k int d_d phi_mc Q_k
+   Q_k phi_lc ho[e][k] for the entries and the gyration, and (2/dx_d) sum_k int d_d phi_mc Q_k
    phi_lc ho[e][k] for the couplings of direction d. The matrix depends on e only through its kind
-   (the entries and the gyration, then 11 couplings per direction), so the kernel holds one
+   (the entries and the gyration, then pkpmHarmNumCf couplings per direction), so the kernel holds one
    expression list per kind, written with the coefficients ho_e of the entry. */
 calcPKPMHarmMat(fh, funcNm, cdim) := block(
   [lb, pkC, pkbC, NC, b2, n2, ents, nent, offCf, nop, tr, trd, d, acc, t, mc, lc, dd, tt],
@@ -74,19 +75,17 @@ calcPKPMHarmMat(fh, funcNm, cdim) := block(
   NC : length(pkbC),
   b2 : pkpmP2Basis(pkC), n2 : length(b2),
   ents : pkpmHarmEntries(), nent : length(ents),
-  offCf : nent + 3, nop : offCf + 11*cdim,
+  offCf : nent + 3, nop : offCf + pkpmHarmNumCf*cdim,
   tr : pkpmHarmTriples(pkC, pkbC, b2, pkbC),
   trd : makelist(pkpmHarmTriples(pkC, diff(pkbC, pkC[d]), b2, pkbC), d, 1, cdim),
 
   printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(int e, const double *dxv, const double *jacob_pos, const double *ho,
-  double* GKYL_RESTRICT mat) ~%{ ~%", funcNm),
+  printf(fh, "GKYL_CU_DH void ~a(int e, const double *dxv, const double *ho, double* GKYL_RESTRICT mat) ~%{ ~%", funcNm),
   printf(fh, "  // e:         Entry of the stored operator (0 <= e < ~a). ~%", nop),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational). ~%"),
-  printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal entries). ~%"),
   printf(fh, "  // ho:        Stored operator of the configuration cell (gkyl_pkpm_harm_ops.h): ~a entries of ~a modes. ~%", nop, n2),
   printf(fh, "  // mat:       Output ~a x ~a matrices of the entries, of which entry e is written: int phi_m Q_k phi_l ho[e][k] ~%", NC, NC),
-  printf(fh, "  //            (the couplings of direction d: (2/(dx_d J_d)) int d_d phi_m Q_k phi_l ho[e][k]); structural ~%"),
+  printf(fh, "  //            (the couplings of direction d: (2/dx_d) int d_d phi_m Q_k phi_l ho[e][k]); structural ~%"),
   printf(fh, "  //            zeros are not written. ~%"),
   printf(fh, "  const double *ho_e = &ho[~a*e]; ~%", n2),
   printf(fh, "  double *mat_e = &mat[~a*e]; ~%", NC*NC),
@@ -94,9 +93,9 @@ calcPKPMHarmMat(fh, funcNm, cdim) := block(
     if dd = 0 then (tt : tr, printf(fh, "  if (e < ~a) { ~%", offCf))
     else (
       tt : trd[dd],
-      if dd < cdim then printf(fh, "  } else if (e < ~a) { ~%", offCf + 11*dd)
+      if dd < cdim then printf(fh, "  } else if (e < ~a) { ~%", offCf + pkpmHarmNumCf*dd)
       else printf(fh, "  } else { ~%"),
-      printf(fh, "    const double dx1~a = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dd-1, dd-1, 2*(dd-1))
+      printf(fh, "    const double dx1~a = 2.0/dxv[~a]; ~%", dd-1, dd-1)
     ),
     acc : makelist(makelist(0, lc, 1, NC), mc, 1, NC),
     for t in tt do
@@ -164,9 +163,9 @@ calcPKPMHarmVol(fh, funcNm, cdim) := block(
     for it in gyr do
       if it[1] = o then addBlock(o, nent + it[3], [it[2], 0, 0], it[4], nzV),
     for d : 1 thru cdim do
-      for q : 0 thru 10 do (
-        oi : pkpmHarmConfCoupling(d-1, q),
-        if oi[1] = o then addBlock(o, offCf + 11*(d-1) + q, [oi[2], 0, 0], 1, nzD[d])
+      for q : 0 thru pkpmHarmNumCf - 1 do (
+        oi : pkpmHarmConfCoupling(q),
+        if oi[1] = o then addBlock(o, offCf + pkpmHarmNumCf*(d-1) + q, [oi[2], 0, 0], 1, nzD[d])
       )
   ),
   printf(fh, "#include <gkyl_pkpm_kinetic_kernels.h> ~%~%"),
@@ -294,14 +293,17 @@ writePKPMHarmOpsHeader(fh) := block([ents, nent, e],
   printf(fh, "// configuration cell. Entry e = [o, i, kind, j] is the coefficient of w^j of the source (kind 0) or ~%"),
   printf(fh, "// w flux (kind 1) of output block o from input block i, blocks [F, G, M0_perp (x, y, z), ~%"),
   printf(fh, "// N_perp (x, y, z)]; then the gyration entries qbym B_e and the configuration-flux couplings of ~%"),
-  printf(fh, "// direction d (q = 0 F <- M0_d, 1 G <- N_d, 2 + a M0_a <- G, 5 + a N_a <- G, 8 + a N_a <- F). Each ~%"),
-  printf(fh, "// entry holds the 3^cdim tensor Legendre modes of degree <= 2 (k = k0 + 3 k1 + 9 k2). ~%"),
+  printf(fh, "// direction d of the grid, with e^d its dual vector and b^d = e^d.b (q = j F <- M0_j and 3 + j ~%"),
+  printf(fh, "// G <- N_j: xi e^d_j; 6 + a M0_a <- G: xi (e^d_a - b_a b^d); 9 + a N_a <- G and 12 + a N_a <- F: ~%"),
+  printf(fh, "// 4 theta and -2 theta^2 times it). Each entry holds the 3^cdim tensor Legendre modes of ~%"),
+  printf(fh, "// degree <= 2 (k = k0 + 3 k1 + 9 k2). ~%"),
   printf(fh, "#include <gkyl_util.h> ~%"),
   printf(fh, "#define PKPM_HO_NENT ~a ~%", nent),
   printf(fh, "#define PKPM_HO_GYR(e) (~a + (e)) ~%", nent),
-  printf(fh, "#define PKPM_HO_CF(d, q) (~a + 11 * (d) + (q)) ~%", nent + 3),
-  printf(fh, "#define PKPM_HO_NOP(cdim) (~a + 11 * (cdim)) ~%", nent + 3),
-  printf(fh, "#define PKPM_HO_NOP_MAX ~a ~%", nent + 3 + 33),
+  printf(fh, "#define PKPM_HO_NUM_CF ~a ~%", pkpmHarmNumCf),
+  printf(fh, "#define PKPM_HO_CF(d, q) (~a + ~a * (d) + (q)) ~%", nent + 3, pkpmHarmNumCf),
+  printf(fh, "#define PKPM_HO_NOP(cdim) (~a + ~a * (cdim)) ~%", nent + 3, pkpmHarmNumCf),
+  printf(fh, "#define PKPM_HO_NOP_MAX ~a ~%", nent + 3 + 3*pkpmHarmNumCf),
   printf(fh, "GKYL_CU_TABLE __attribute__((unused)) static const int pkpm_ho_ent[~a][4] = { ~%", nent),
   for e : 1 thru nent do
     printf(fh, "  {~a, ~a, ~a, ~a}, ~%", ents[e][1], ents[e][2], ents[e][3], ents[e][4]),
