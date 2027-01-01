@@ -7,10 +7,10 @@
 
      d_t(J Q) + d_a(J e^a_i (alpha F^i(Q) - beta^i Q)) = J S(Q),
 
-   with e^a the dual vectors of the map. The geometry is that of the records of the grid
-   (gkyl_dg_metric_records with 2 Gauss-Legendre nodes per direction, made with with_fluid_terms:
-   the terms of the map carry sqrt(gamma), and the records hold the geometry of the volume nodes
-   and the pressure factor). On a grid without a map the records are those of the identity.
+   with e^a the dual vectors of the map. The geometry is the node geometry of the grid
+   (gkyl_dg_node_geom with 2 Gauss-Legendre nodes per direction, made with with_fluid_terms:
+   the terms of the map carry sqrt(gamma), and the node geometry holds the geometry of the volume nodes
+   and the pressure factor). On a grid without a map the node geometry is that of the identity.
 
    - gr_euler_vol: the volume term, by the quadrature of the volume nodes. At a node the
      state is the node value of the expansion (gkyl_dg_conf_nodal), the primitive variables are
@@ -18,7 +18,7 @@
      grid is rjac J e^a_i (alpha f^i - beta^i q) (gr_euler_node_flux), with rjac the reciprocal of
      the projection of J at the node. The geometric source is gr_euler_source_node_rate
      (moments/zero/gkyl_gr_euler_source_priv.h), whose momentum gains p/rjac times the pressure
-     factor of the records, the weak divergence of alpha J e^a_i taken with the nodes of the
+     factor of the node geometry, the weak divergence of alpha J e^a_i taken with the nodes of the
      fluxes. It returns no CFL rate: the rate is that of the faces.
    - gr_euler_flux_surf: the numerical flux of one interface as an expansion on the surface
      basis. At each surface node each cell divides its trace of the state by its own trace of the

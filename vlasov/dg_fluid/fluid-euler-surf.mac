@@ -31,7 +31,7 @@
    - euler_surf: the surface increments of a cell from the stored fluxes of its lower and its
      upper face, which carry the area element of the face.
 
-   The geometry is that of the records of the grid (gkyl_dg_metric_records): the frames and the
+   The geometry is the node geometry of the grid (gkyl_dg_node_geom): the frames and the
    terms of the map at the polyOrder + 1 Gauss-Legendre nodes per surface direction. */
 
 load("vlasov/dg_fluid/fluid-euler-vol.mac")$

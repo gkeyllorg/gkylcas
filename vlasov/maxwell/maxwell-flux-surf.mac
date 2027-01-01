@@ -8,7 +8,7 @@
      nodes. At each node the Riemann solver of gkyl_maxwell_frame_face_flux (the Roe or the Lax
      flux, with tau the fraction of the Roe dissipation) gives the flux in the frame of the face at
      the node (struct gkyl_maxwell_frame_face, which the updater prepares from the frames of
-     gkyl_dg_metric_records), and quadrature gives its expansion on the surface basis. The faces
+     gkyl_dg_node_geom), and quadrature gives its expansion on the surface basis. The faces
      hold the geometry: the spacetime and the chart (GR Maxwell, or Maxwell's equations in
      curvilinear coordinates) or Cartesian coordinates of flat space, where all nodes share one
      face (face_stride 0). The evolved fields carry the position-map
@@ -20,7 +20,7 @@
    - maxwell_mapped_flux_surf: the numerical flux of one interface of a grid mapped by mapc2p, as
      maxwell_flux_surf, from the fields Q_h without the Jacobian of the map of the two cells
      (maxwell_divide_map_jac), at the (p+2)^(cdim-1) surface Gauss-Legendre nodes of the geometry
-     (gkyl_dg_metric_records with a gkyl_dg_geom of nquad = p + 2). The frames of the faces carry
+     (gkyl_dg_node_geom with a gkyl_dg_geom of nquad = p + 2). The frames of the faces carry
      the area of the face in lenr and the shift. The kernel returns the CFL rate of the face, the
      largest over the nodes of (2p+1) s max(r_l, r_r)/dx, with s the wave speed of the node and
      r_l, r_r the reciprocals of the traces of the projections of the Jacobian of the map of the

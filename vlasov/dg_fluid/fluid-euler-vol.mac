@@ -7,8 +7,8 @@
      F^j = [rho v^j, S_i v^j + p delta^j_i, (E + p) v^j], v^j = gamma^jk S_k / rho,
 
    with e^a the dual vectors of the map and gamma^jk the inverse metric of the chart. The
-   geometry is that of the records of the grid (gkyl_dg_metric_records with polyOrder + 1
-   Gauss-Legendre nodes per direction); on a grid without a map the records are those of the
+   geometry is the node geometry of the grid (gkyl_dg_node_geom with polyOrder + 1
+   Gauss-Legendre nodes per direction); on a grid without a map the node geometry is that of the
    identity.
 
    - euler_vol: the volume term, by the quadrature of the volume nodes. At a node the state is
@@ -17,13 +17,13 @@
      node (F^j is homogeneous of degree one in the state). It returns no CFL rate: the rate is
      that of the faces.
    - euler_chart_source: the momentum source of a chart whose metric varies, for a state
-     J sqrt(gamma) Q with the records of gkyl_dg_metric_records made with map_with_sqrt_det
+     J sqrt(gamma) Q with a gkyl_dg_node_geom made with map_with_sqrt_det
      (rjac the reciprocal of the projection of J sqrt(gamma)):
 
        J sqrt(gamma) s_i = (1/2) J sqrt(gamma) rho v^j v^k d_i gamma_jk + p g_i,
 
      by the quadrature of the volume nodes, with d_i gamma_jk the gradient of the metric of the
-     chart and g_i the pressure factor of the records at the node (gkyl_dg_chart_source): the
+     chart and g_i the pressure factor of the node geometry at the node (gkyl_dg_chart_source): the
      weak divergence of J sqrt(gamma) e^a_i taken with the quadrature of the fluxes, which stands
      for J d_i sqrt(gamma), so that a gas at rest with a uniform pressure stays at rest. The
      first term is homogeneous of degree one in the state and takes the node values of the

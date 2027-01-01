@@ -10,7 +10,7 @@ load("util_maxima/kernel-declarations.mac")$
    adiabatic index (Euler) or the thermal speed (isothermal Euler), the fluxes of the faces also
    the Riemann solver. The fluxes return the CFL rate of their face. The volume terms and the
    fluxes read the metric, the frames and the terms of the map at the nodes
-   (gkyl_dg_metric_records). */
+   (gkyl_dg_node_geom). */
 fluidSignatures(iso) := [
   ["vol", ["void", [if iso then "double vt" else "double gas_gamma", "const double *dxv",
     "const struct gkyl_gr_node_metric *metric", "const struct gkyl_dg_map_vol *map",

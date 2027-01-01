@@ -2,7 +2,7 @@
    every system: those that take the evolved state to the physical state of the slope limiter and
    the change of the physical state back, for a scalar density and for the momentum, and those that
    evaluate one component of the state at the points of the positivity limiter. The evolved state
-   is J times the state of the system, with J the Jacobian of the records of the grid and the
+   is J times the state of the system, with J the Jacobian of the node geometry of the grid and the
    momentum S_i with its index down. The physical state q has the values at the interior
    Gauss-Legendre nodes
 

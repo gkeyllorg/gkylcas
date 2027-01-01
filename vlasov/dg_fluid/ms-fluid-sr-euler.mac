@@ -16,7 +16,7 @@ deco : "GKYL_CU_DH "$
 
 /* Return type and arguments of each kernel family. The fluxes of the faces return the CFL rate of
    their face. The volume terms and the fluxes read the frames and the terms of the map at the
-   nodes (gkyl_dg_metric_records). */
+   nodes (gkyl_dg_node_geom). */
 srEulerSignatures(ultraRel) := block([parArg],
   parArg : if ultraRel then "const gkyl_sr_ultra_rel_euler_inp *par" else "const gkyl_sr_euler_inp *par",
   [

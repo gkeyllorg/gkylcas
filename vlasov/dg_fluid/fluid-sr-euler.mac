@@ -6,8 +6,8 @@
 
      d_t(J Q) + d_a(J e^a_i F^i(Q)) = 0,
 
-   with e^a the dual vectors of the map. The geometry is that of the records of the grid
-   (gkyl_dg_metric_records with 2 Gauss-Legendre nodes per direction): the terms of the map at the
+   with e^a the dual vectors of the map. The geometry is the node geometry of the grid
+   (gkyl_dg_node_geom with 2 Gauss-Legendre nodes per direction): the terms of the map at the
    volume nodes, the frames and the terms of the map at the surface nodes of the faces. The map is
    that of mapc2p, a position map or the identity.
 

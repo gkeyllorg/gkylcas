@@ -8,8 +8,8 @@
 
    with e^a the dual vectors of the map and F^i the flux of the frame of the Eulerian observer (the
    induction flux without the term beta^i B^j, whose part beta^i div B is dropped and whose part
-   -B^j d_j beta^i is a source, as in the finite-volume solver). The geometry is that of the records
-   of the grid (gkyl_dg_metric_records with 2 Gauss-Legendre nodes per direction, made with
+   -B^j d_j beta^i is a source, as in the finite-volume solver). The geometry is the node geometry
+   of the grid (gkyl_dg_node_geom with 2 Gauss-Legendre nodes per direction, made with
    with_fluid_terms), as for the general relativistic Euler kernels (fluid-gr-euler.mac).
 
    - gr_mhd_vol: the volume term, by the quadrature of the volume nodes. At a node the state is the
@@ -19,7 +19,7 @@
      (moments/zero/gkyl_wv_gr_mhd_priv.h) gives the flux along each direction a of the grid,
      J e^a_i (alpha F^i - beta^i q), and gr_mhd_source_node_rate
      (moments/zero/gkyl_gr_mhd_source_priv.h) the geometric source, whose momentum gains the pressure
-     factor of the records times J p_tot, p_tot = p + b^2/2. It returns no CFL rate: the rate is that
+     factor of the node geometry times J p_tot, p_tot = p + b^2/2. It returns no CFL rate: the rate is that
      of the faces.
    - gr_mhd_flux_surf: the numerical flux of one interface as an expansion on the surface basis. At
      each surface node each cell divides its trace of the state by its own trace of the projection
