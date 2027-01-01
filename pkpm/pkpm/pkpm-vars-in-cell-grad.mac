@@ -1,9 +1,10 @@
 /* pkpm-vars-in-cell-grad.mac ------------------------------------------------------
-   In-cell gradient of the frame variables of the p=1 PKPM solver, with the blend-weighted lift of
-   each face jump.
+   In-cell gradient of the frame variables of the p=1 PKPM solver along a direction of the grid,
+   with the blend-weighted lift of each face jump.
 
-   pkpm_vars_in_cell_grad_<dir>_<c>x_ser_p1(dxv, jacob_pos, blend_lo, blend_up, q_l, q_c, q_r, grad)
-     Writes the p=1 expansion of d_dir q_j, j = x, y, z, into the block
+   pkpm_vars_in_cell_grad_<dir>_<c>x_ser_p1(dxv, blend_lo, blend_up, q_l, q_c, q_r, grad)
+     Writes the p=1 expansion of d_dir q_j, j = x, y, z, the derivative along the coordinate dir
+     of the grid (dx1 = 2/dxv[dir], no term of the map), into the block
      grad[(dir*3 + j) NC ...] (the full array holds cdim x 3 expansions) from
 
        <psi_k, d_dir q_j> = dx1 [ psi_k(+1) qhat_r - psi_k(-1) qhat_l - <d_xi psi_k, q_c> ],
@@ -14,7 +15,11 @@
      (gkyl_dg_pkpm_remap_flux_surf). The remap maps the jumps of the frame exactly at a face, so
      its share (1 - blend) of each jump belongs to the face and the volume term sees none of it;
      the label-paired flux does not, so its share blend of the jump is lifted into the volume. At
-     blend = 0 this is the in-cell gradient; at blend = 1 the weak (surface-averaged) gradient. */
+     blend = 0 this is the in-cell gradient; at blend = 1 the weak (surface-averaged) gradient,
+     with the average of the two traces at each face, which the gradient of the magnetic field
+     unit vector takes.
+     The caller contracts the cdim blocks with the dual vectors of the grid at the nodes of the
+     cell, which gives the gradient along the Cartesian directions. */
 load("core/modal-basis.mac")$
 load("util_maxima/out-scripts.mac")$
 load("pkpm/pkpm/pkpm-cas-util.mac")$
@@ -30,14 +35,13 @@ calcPKPMVarsInCellGrad(dir, fh, funcNm, cdim) := block(
   cv : varsC[dir],
   surfVars : delete(cv, varsC),
   printf(fh, "#include <gkyl_pkpm_vars_kernels.h> ~%"),
-  printf(fh, "GKYL_CU_DH void ~a(const double *dxv, const double *jacob_pos, double blend_lo, double blend_up,
+  printf(fh, "GKYL_CU_DH void ~a(const double *dxv, double blend_lo, double blend_up,
   const double *q_l, const double *q_c, const double *q_r, double* GKYL_RESTRICT grad) ~%{ ~%", funcNm),
   printf(fh, "  // dxv[NDIM]: Cell spacing (computational). ~%"),
-  printf(fh, "  // jacob_pos: Position-map Jacobian per configuration direction (cdim blocks of 2 equal entries). ~%"),
   printf(fh, "  // blend_lo/up: Weight of the label-paired flux in the lower/upper face of direction ~a. ~%", cv),
   printf(fh, "  // q_l/q_c/q_r: Three-component field in the left/current/right cell in direction ~a. ~%", cv),
-  printf(fh, "  // grad:      Output gradient, block of direction ~a: [d_~a qx, d_~a qy, d_~a qz]. ~%", cv, cv, cv, cv),
-  printf(fh, "  const double dx1 = 2.0/(dxv[~a]*jacob_pos[~a]); ~%", dir-1, 2*(dir-1)),
+  printf(fh, "  // grad:      Output gradient along the grid, block of direction ~a: [d_~a qx, d_~a qy, d_~a qz]. ~%", cv, cv, cv, cv),
+  printf(fh, "  const double dx1 = 2.0/dxv[~a]; ~%", dir-1),
   for j : 1 thru 3 do (
     printf(fh, "  const double *q~a_l = &q_l[~a]; ~%", cvarsG[j], (j-1)*NC),
     printf(fh, "  const double *q~a_c = &q_c[~a]; ~%", cvarsG[j], (j-1)*NC),
